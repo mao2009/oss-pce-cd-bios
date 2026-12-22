@@ -9,7 +9,7 @@ stays 81/81 `NOT_RUN`, `GENUINE_EXECUTION_DISABLED` is unchanged and
 
 Related issues: #173, #84, #1016, #1230, #1297, #1305, #1306. The issue bodies
 are not stored in this repository; the classifications below are grounded in
-the code and documents that are (see §10).
+the code and documents that are (see §9).
 
 ## 1. Question
 
@@ -35,7 +35,7 @@ by the existing gates.
 | --- | --- | --- |
 | Owner save data / BRAM image | Unknown reference code writes backup RAM; wrong image invalidates the run | `tools/refobs/isolation.py` (`BramIsolation`, pinned `O_NOFOLLOW` descriptor, disposable copy, post-run diff) |
 | Host process and OS | A non-cooperating executor corrupts parent state, escapes the deadline, fakes a result | `tools/refobs/process_isolation.py`; `tools/refobs/hardstop.py`; `tools/refobs/mediated.py` |
-| Emulated device state / media | MMIO writes (VDC, IRQ, SCSI) land before they can be refused | `tools/refobs/mmio.py` (`FORBIDDEN_MMIO` always refused, allowlist empty); native path can only detect/refuse (`docs/173-safety-monitor-limits.md`) |
+| Emulated device state / media | MMIO writes (VDC, IRQ, SCSI) land before they can be refused | `tools/refobs/mmio.py` (empty allowlist; `FORBIDDEN_MMIO` always refused); native path can only detect/refuse (`docs/173-safety-monitor-limits.md`) |
 | Host instruction/time budget | Runaway execution | `tools/refobs/budget.py`, `hardstop.py`, permit limits |
 
 ### 2.2 Evidence trustworthiness (the record must mean what it claims)
@@ -52,9 +52,12 @@ A mechanism that protects an asset in the second table does not by itself make
 the run safer, and a mechanism that protects the first table does not make the
 record trustworthy. Neither is weakened here.
 
-## 3. Classification vocabulary and pipeline stages
+## 3. Classification vocabulary and six stages
 
-Each requirement receives exactly one classification:
+Each **requirement** receives exactly one classification. A requirement that
+is needed at several stages keeps the same class at every stage; the stage
+mapping in §6 says where it becomes binding and why. There is no second class
+for a stage.
 
 - **REQUIRED_FOR_LOCAL_OBSERVATION** -- needed for the Owner's first run on
   their own machine to be safe and to produce an honest local record.
@@ -64,6 +67,7 @@ Each requirement receives exactly one classification:
   published as third-party-verifiable evidence.
 - **REQUIRED_FOR_RELEASE** -- needed for a release decision / shipped build.
 - **OPTIONAL** -- defense in depth or convenience; not required at any stage.
+  (No requirement below is currently classified OPTIONAL.)
 - **OWNER_DECISION_REQUIRED** -- the placement depends on an Owner
   risk-acceptance or policy decision that the evidence does not settle.
 
@@ -72,125 +76,164 @@ S0-S6 path in `docs/blackbox-investigation-execution-path.md`):
 
 | Stage | What it owns | What it may never claim |
 | --- | --- | --- |
-| Local observation | An Owner-run, non-published observation with disposable state | ABI VERIFIED, public evidence, release |
+| Local research observation | An Owner-run, non-published observation with disposable state | ABI VERIFIED, public evidence, release |
 | Synthetic verification | Host-model tests with synthetic executors and test doubles | Genuine ABI, real-core behaviour |
 | Genuine-BIOS behavior observation | Recorded behaviour of the real System Card under an enabled executor | ABI VERIFIED, compatibility, release |
-| ABI VERIFIED promotion | Owner-approved promotion for a proven domain via the trusted path (#171/#124) | Release eligibility, compatibility |
-| Third-party verifiable public evidence | Sanitized, attributable, reproducible evidence a reviewer can check | ABI promotion by itself |
+| Formal ABI VERIFIED promotion | Owner-approved promotion for a proven domain via the trusted path (#171/#124) | Release eligibility, compatibility |
+| Third-party-verifiable public evidence | Sanitized, attributable, reproducible evidence a reviewer can check | ABI promotion by itself |
 | Release decision | Separate Owner/release gate | Anything derived automatically from the stages above |
 
-## 4. Classification table
+## 4. Currently enforced specification
 
-| # | Requirement | Protected asset and threat | Needed for first local observation? | Simpler safe local substitute | Undecidable now? | Classification |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1 | Production Owner signing key | Authorization to execute; forgery by a non-Owner, repudiation, approval replay. Local Owner is physically present, so the threat has no separate adversary. | No. Owner presence can authorize. | A local approval record bound to the run, or an ephemeral self-generated key. | Local policy: yes (see §8). | **REQUIRED_FOR_PUBLIC_EVIDENCE** |
-| 2 | Owner public-key registry | Trust set for #1: which key is valid/revoked. Only meaningful once keys cross a trust boundary. | No. | One self-held key; no reviewed registry. | No. | **REQUIRED_FOR_PUBLIC_EVIDENCE** |
-| 3 | Environment secret | Possession of an environment secret (HMAC). It is explicitly *not* environment integrity (`environment.py`). Matters only when the evidence producer differs from the verifier. | No. Owner and environment are the same principal. | None needed: the environment is the Owner's own machine. | No. | **REQUIRED_FOR_PUBLIC_EVIDENCE** |
-| 4 | Challenge management | Freshness, one-shot use, bound issuance of #3. Prevents replaying an old environment proof. | No. | None needed: no remote responder exists locally. | No. | **REQUIRED_FOR_PUBLIC_EVIDENCE** |
-| 5 | Production attestation | A measured claim that the run happened in the claimed environment (H4/H5 integrity). `SECRET_POSSESSION` and `HOST_IDENTITY_DECLARED` cannot reach `CONTROLLED`; only `HARDWARE_MEASUREMENT` can (`environment.py`). | No. | Direct Owner statement of the local machine; no attestation. | **Yes** -- no hardware-measurement provider exists; whether one can be obtained is UNKNOWN. | **REQUIRED_FOR_PUBLIC_EVIDENCE** |
-| 6 | Durable replay prevention | One signed approval authorizes at most one run, across restarts (`nonce_store.py`). | No. Replaying one's own approval locally is an accounting error, not an adversarial gain. | An in-memory store within one process, or one local SQLite store. | No. | **REQUIRED_FOR_PUBLIC_EVIDENCE** |
-| 7 | External CAS anchor service | Durability of #6 against restore/rollback/backup of the nonce database (`generation_anchor.py`, `external_anchor.py`). Independent durable state is a deployment property. | No. | Local SQLite generation plus the per-namespace clock high-water mark; accept the documented restore/rollback risk locally. | No (the service is absent, the classification is clear). | **REQUIRED_FOR_RELEASE** |
-| 8 | Process isolation | Host integrity and evidence integrity against an ordinary non-cooperating executor (`process_isolation.py`). | Defense in depth. | The native probe child process already bounds the real-core path; for synthetic host-model runs, `MediatedMachine` + `HardDeadline` + `InstructionMeter` suffice. | For a future non-native genuine executor: yes. | **OPTIONAL** |
-| 9 | BRAM isolation | Owner save data and observation input identity (`isolation.py`). A genuine callee can touch backup RAM. | **Yes.** | Disposable copy plus pinned digest -- already the design. | No. | **REQUIRED_FOR_LOCAL_OBSERVATION** |
-| 10 | MMIO pre-block | Device/hardware state and observation integrity: a write that lands before refusal can change the measured state (`mmio.py`, `docs/173-safety-monitor-limits.md`). | For an emulator-based research run, detect-and-refuse plus disposable state is adequate for safety; it is not adequate for an ABI claim. Real-hardware local observation would make it local-required (Owner risk decision). | Detect-and-refuse and discard the observation; disposable emulator state. | **Yes** -- the pinned core cannot pre-block ST0/ST1/ST2/`$1802`/`$1402`/`$1403`. | **REQUIRED_FOR_VERIFIED_ABI** |
-| 11 | Genuine-executor enablement | All of the above at once: executing unknown reference BIOS code. | It is the gate itself. | Passive observation is already possible without it (`docs/genuine-api-observation-r2.md`). | **Yes** -- it is an explicit Owner approval under #173. | **OWNER_DECISION_REQUIRED** |
+This section records what the code enforces at HEAD `90f99bbf`. It is **not** a
+proposal; §7 holds every proposal, and none of them is adopted.
 
-Counts: REQUIRED_FOR_LOCAL_OBSERVATION 1, REQUIRED_FOR_VERIFIED_ABI 1,
-REQUIRED_FOR_PUBLIC_EVIDENCE 6, REQUIRED_FOR_RELEASE 1, OPTIONAL 1,
-OWNER_DECISION_REQUIRED 1.
-
-## 5. Gate impact of each classification
-
-Current gates that refuse today:
-
-- `tools/refobs/authority.py::UnconfiguredAuthority` refuses every run with
-  `TRUSTED_APPROVAL_UNAVAILABLE`; `tools/refobs/approval.py` refuses with
-  `APPROVAL_REGISTRY_UNCONFIGURED` because
-  `tools/refobs/trust/owner_keys.json` has `"keys": []`.
-- `tools/refobs/approval.py::SignedApprovalAuthority` refuses without a
-  `NonceStore` (`APPROVAL_NONCE_STORE_UNAVAILABLE`).
 - `tools/refobs/envelope.py::_require_production_gates` requires, only when
   `production=True`: `authority.verify_for`, a challenge, an environment
   provider, provenance, an anchored nonce store that is the authority's own,
-  and BRAM isolation. Process isolation is deliberately **not** in that list.
-- `tools/refobs/envelope.py` and `runner.py` refuse a genuine-marked executor
-  with `GENUINE_EXECUTION_DISABLED`.
-- `tools/reference_jsr_gate.py::resolve` never returns `ALLOWED`;
-  `require_allowed` always refuses.
+  and BRAM isolation.
+- `ProcessIsolation` can be supplied to the envelope; it then owns the parent
+  deadline and the BRAM begin/verify pair, and the child enforces preflight,
+  MMIO pre-block and the instruction meter (`docs/refobs-safety.md`). It is
+  deliberately **not** in the production gate list. That is a gap, not an
+  approval to omit host protection: without it the in-process `HardDeadline`
+  is a last resort, not an isolation boundary (`tools/refobs/process_isolation.py`
+  docstring). Host protection is required unless an equivalent protection is
+  established; any relaxation is an Owner decision (§7 D-4).
+- **MMIO control, merged main.** The host-model `MediatedMachine` checks
+  `mmio.py` before a write with an empty allowlist and
+  `FORBIDDEN_MMIO = {$1802, $1804, $1402, $1403}`. On the pinned native core,
+  ST0/ST1/ST2 and those four addresses are **detect-and-refuse, not
+  pre-block**: ST0/ST1/ST2 reach the VDC through `WriteFromCPU()`, and
+  `$1802/$1804/$1402/$1403` complete their device write before the instruction
+  boundary (`docs/173-safety-monitor-limits.md`, `docs/refobs-safety.md`).
+- **MMIO control, unmerged PR #1331.** Branch `round43/mmio-feasibility`,
+  commit `a50be801`, adds a probe that identifies VDC opcodes before stepping
+  and refuses ST0/ST1/ST2 before execution, re-reading the VDC sentinel to
+  prove the device state did not change. `$1802/$1804/$1402/$1403` remain
+  detect-and-refuse there too. PR #1331 is **not merged** and is not treated as
+  merged anywhere in this document.
+- `tools/refobs/authority.py::UnconfiguredAuthority` refuses every run with
+  `TRUSTED_APPROVAL_UNAVAILABLE`; `approval.py` refuses with
+  `APPROVAL_REGISTRY_UNCONFIGURED` because `tools/refobs/trust/owner_keys.json`
+  has `"keys": []`; `SignedApprovalAuthority` refuses without a `NonceStore`
+  (`APPROVAL_NONCE_STORE_UNAVAILABLE`).
+- `envelope.py` and `runner.py` refuse a genuine-marked executor with
+  `GENUINE_EXECUTION_DISABLED`; `tools/reference_jsr_gate.py::resolve` never
+  returns `ALLOWED` and `require_allowed` always refuses.
 
-The classifications do not change any of these. Requirements #1-#7 are
-enforced by gates that are already gated behind `production=True` or behind
-configuring a signed authority; the empty default configuration is what makes
-them refuse. Requirements #9 and #10 are enforced on every native/host-model
-run. Requirement #11 is the explicit gate flip.
+## 5. Classification table
+
+One classification per requirement. "Stages" names where that requirement is
+binding; an alternative mentioned in the notes is a §7 proposal, never an
+adopted substitute.
+
+| # | Requirement | Protected asset and threat | Classification | Stages |
+| --- | --- | --- | --- | --- |
+| 1 | Production Owner signing key | Authorization to execute; forgery by a non-Owner, repudiation, approval replay. A local Owner is physically present, so the threat has no separate adversary. | **REQUIRED_FOR_PUBLIC_EVIDENCE** | Public evidence |
+| 2 | Owner public-key registry | Trust set for #1: which key is valid or revoked. Only meaningful once keys cross a trust boundary. | **REQUIRED_FOR_PUBLIC_EVIDENCE** | Public evidence |
+| 3 | Environment secret | Possession of an environment secret (HMAC). It is explicitly *not* environment integrity (`environment.py`) and matters only when producer and verifier differ. | **REQUIRED_FOR_PUBLIC_EVIDENCE** | Public evidence |
+| 4 | Challenge management | Freshness, one-shot use and bound issuance of #3; prevents replaying an old environment proof. | **REQUIRED_FOR_PUBLIC_EVIDENCE** | Public evidence |
+| 5 | Production attestation | A measured claim that the run happened in the claimed environment (H4/H5 integrity). `SECRET_POSSESSION` and `HOST_IDENTITY_DECLARED` cannot reach `CONTROLLED`; only `HARDWARE_MEASUREMENT` can (`environment.py`). No hardware-measurement provider exists, so whether one can be obtained is UNKNOWN. | **REQUIRED_FOR_PUBLIC_EVIDENCE** | Public evidence (not genuine-BIOS observation) |
+| 6 | Durable replay prevention | One signed approval authorizes at most one run across restarts (`nonce_store.py`). | **REQUIRED_FOR_PUBLIC_EVIDENCE** | Public evidence |
+| 7 | External CAS anchor service | Durability of #6 against restore/rollback/backup of the nonce database (`generation_anchor.py`, `external_anchor.py`); independent durable state is a deployment property. | **REQUIRED_FOR_RELEASE** | Release |
+| 8 | Process isolation | Host integrity and evidence integrity against an ordinary non-cooperating executor (`process_isolation.py`). | **REQUIRED_FOR_LOCAL_OBSERVATION** | Local observation |
+| 9 | BRAM isolation | Owner save data and observation input identity (`isolation.py`); a genuine callee can touch backup RAM. | **REQUIRED_FOR_LOCAL_OBSERVATION** | Local observation |
+| 10 | MMIO pre-block | Device/hardware state and observation integrity: a write that lands before refusal can change the measured state (`mmio.py`, `docs/173-safety-monitor-limits.md`). Detected-and-refused writes are enough to keep a disposable local run safe, but not enough for an ABI claim. | **REQUIRED_FOR_VERIFIED_ABI** | Formal ABI VERIFIED promotion |
+| 11 | Genuine-executor enablement | All of the above at once: executing unknown reference BIOS code. It is an explicit Owner approval under #173. | **OWNER_DECISION_REQUIRED** | Genuine-BIOS behavior observation (blocking) |
+
+Counts: REQUIRED_FOR_LOCAL_OBSERVATION 2, REQUIRED_FOR_VERIFIED_ABI 1,
+REQUIRED_FOR_PUBLIC_EVIDENCE 6, REQUIRED_FOR_RELEASE 1, OPTIONAL 0,
+OWNER_DECISION_REQUIRED 1 (11 requirements).
 
 ## 6. Stage mapping
 
-| Stage | Requirements that belong to it | Evidence / code |
+| Stage | Requirements binding at this stage | Evidence / code |
 | --- | --- | --- |
-| Local observation | BRAM isolation (#9); MMIO control as detect-and-refuse (#10, partial); process isolation as available defense (#8) | `isolation.py`, `mmio.py`, `mediated.py`, `native_executor.py` |
-| Synthetic verification | None of the trust requirements; synthetic markers and test doubles only | `tests/host/test_refobs_*.py` (379 focused tests pass; see §9) |
-| Genuine-BIOS behavior observation | Genuine-executor enablement (#11, Owner); environment integrity measurement (#5); MMIO pre-block (#10) | `envelope.py`, `environment.py`, `docs/173-safety-monitor-limits.md`, `docs/genuine-api-observation-r2.md` |
-| ABI VERIFIED promotion | MMIO pre-block (#10); domain-complete observation; independent review; Owner approval; trusted VERIFIED path (#171/#124) | `docs/abi-verification-tiers.md`, `spec/api_contracts.json` |
-| Third-party verifiable public evidence | Owner signing key (#1), registry (#2), environment secret (#3), challenge management (#4), attestation (#5), durable replay prevention (#6), provenance manifest, sanitization | `approval.py`, `challenge.py`, `provenance.py`, `sanitize.py` |
-| Release decision | External CAS anchor (#7), all production gates, release gate and Owner decision | `generation_anchor.py`, `external_anchor.py`, `envelope.py`, `spec/dev_implementations.json` |
+| Local research observation | #8 process isolation (an equivalent protection is only the §7 D-4 proposal), #9 BRAM isolation, plus the budget/deadline and MMIO detect-and-refuse described below | `process_isolation.py`, `isolation.py`, `hardstop.py`, `budget.py`, `mmio.py`, `mediated.py`, `native_executor.py` |
+| Synthetic verification | None of the trust requirements; synthetic markers and test doubles only | `tests/host/test_refobs_*.py` |
+| Genuine-BIOS behavior observation | #11 genuine-executor enablement (Owner). No #5 attestation and no #10 pre-block are claimed at this stage; a landed MMIO write discards the observation and it can never become ABI evidence. | `envelope.py`, `docs/genuine-api-observation-r2.md`, `docs/173-safety-monitor-limits.md` |
+| Formal ABI VERIFIED promotion | #10 MMIO pre-block, domain-complete observation, independent review, Owner approval, trusted VERIFIED path (#171/#124) | `docs/abi-verification-tiers.md`, `spec/api_contracts.json` |
+| Third-party-verifiable public evidence | #1 signing key, #2 registry, #3 environment secret, #4 challenge management, #5 attestation, #6 durable replay prevention, provenance manifest, sanitization | `approval.py`, `challenge.py`, `environment.py`, `nonce_store.py`, `provenance.py`, `sanitize.py` |
+| Release decision | #7 external CAS anchor, all production gates, release gate and Owner decision | `generation_anchor.py`, `external_anchor.py`, `envelope.py`, `spec/dev_implementations.json` |
 
-## 7. Requirements over-applied to local observation
+### 6.1 Safety conditions genuinely needed for local observation
 
-The following are properties of *evidence leaving the machine*, not of *running
-on it*. Requiring them before a first local observation blocks research without
-protecting a local asset:
+These keep a run on the Owner's own machine safe and honest. They are distinct
+from the public-evidence properties in §6.2:
 
-1. **Owner signing key and public-key registry** (#1, #2). Locally the Owner is
-   the authorizer; a signature protects against a different party and gives
-   attribution later.
-2. **Environment secret and challenge management** (#3, #4). These prove secret
-   possession for an opaque environment token. `environment.py` states
-   explicitly that this is not integrity; locally there is no second
-   environment to impersonate.
-3. **Production attestation** (#5). No hardware-measurement provider exists.
-   It is an input to a public integrity claim, not to running on one's own
-   machine.
-4. **Durable replay prevention and external anchor** (#6, #7). They protect an
-   approval ledger across processes, machines and restores; a local Owner can
-   keep one process and one database.
+- **BRAM isolation (#9):** pinned original descriptor, disposable copy,
+  post-run diff; a changed original wins over any executor result.
+- **Host protection (#8):** a separate child process with its own session and
+  process group, parent-owned deadline and group teardown, or an equivalent
+  protection accepted by the Owner (§7 D-4). The current mechanism is
+  `ProcessIsolation`.
+- **MMIO control:** empty allowlist; `$1802/$1804/$1402/$1403` always refused;
+  ST0/ST1/ST2 detected and refused on the pinned core (merged main), or
+  pre-blocked by PR #1331 if that PR is merged; disposable emulator state; any
+  landed write discards the observation.
+- **Budget and deadline:** instruction meter and hard deadline under the
+  permit limits.
+- **No publication:** the result is `LOCAL_ONLY`; sanitization and the
+  public-evidence gates are not satisfied by a local run.
 
-These are not "unsafe to have"; they are *cheap to add later* and *expensive to
-require first*. None weakens #9, #10 or #11.
+### 6.2 Trustworthiness conditions for public evidence and release
 
-## 8. Owner decisions required (not decided here)
+Signing key and registry (#1, #2), environment secret and challenge (#3, #4),
+attestation (#5), durable replay prevention (#6), provenance and sanitization;
+the external anchor (#7) additionally protects the approval ledger across
+storage for release. These make a record verifiable by a third party; they are
+not what makes the local run safe.
 
-Each line is a proposed separation, explicitly **not** adopted:
+## 7. Owner decisions required (proposals, not adopted)
+
+Each line is a proposal that could only be adopted after an Owner decision.
+None is current specification, and this document does not present any of them
+as adopted.
 
 - **D-1: may a local-only observation run with an unsigned/local approval?**
-  Safety argument: the Owner is the only principal on the machine; the
-  binding (slot/entry/run id/ROM/BRAM/environment), BRAM isolation, MMIO
-  control and the genuine-executor gate remain. Residual risk: a mistaken or
-  scripted run is not distinguished from the Owner's intent, and a local
-  record could later be misrepresented as public evidence -- sanitization and
-  the `LOCAL_ONLY` label must prevent that. Requires the Owner's decision.
+  Relates to #1-#4, all `REQUIRED_FOR_PUBLIC_EVIDENCE`. Safety argument: the
+  Owner is the only principal on the machine; the binding (slot/entry/run
+  id/ROM/BRAM/environment), BRAM isolation, MMIO control and the
+  genuine-executor gate remain. Residual risk: a mistaken or scripted run is
+  not distinguished from the Owner's intent, and a local record could later be
+  misrepresented as public evidence -- sanitization and the `LOCAL_ONLY` label
+  must prevent that. `OWNER_DECISION_REQUIRED`.
 - **D-2: is detect-and-refuse MMIO control sufficient for local research
-  observation?** Safety argument: emulated device state is disposable and the
-  observation is discarded on any landed write; no pre-block exists on the
-  pinned core. Residual risk: a landed write can make an accepted-looking
-  record wrong; it must never be promoted to ABI evidence. Requires the
-  Owner's decision.
-- **D-3: what must be true to enable a genuine executor?** The #173 conditions
-  are an Owner decision; this document only classifies their inputs.
+  observation?** Relates to #10, `REQUIRED_FOR_VERIFIED_ABI`. Safety argument:
+  emulated device state is disposable and the observation is discarded on any
+  landed write; the pinned core cannot pre-block. Residual risk: a landed
+  write can make an accepted-looking record wrong; it must never be promoted
+  to ABI evidence. `OWNER_DECISION_REQUIRED`.
+- **D-3: what must be true to enable a genuine executor?** Relates to #11,
+  `OWNER_DECISION_REQUIRED`. The #173 conditions are an Owner decision; this
+  document only classifies their inputs.
+- **D-4: may an established equivalent protection replace process
+  isolation?** Relates to #8, `REQUIRED_FOR_LOCAL_OBSERVATION`. Process
+  isolation is currently the established host protection. Omitting it is only
+  acceptable if an equivalent protection is demonstrated and the Owner accepts
+  it; until then it stays required. `OWNER_DECISION_REQUIRED`.
 
-## 9. Validation performed
+## 8. Validation performed
 
-- `python3 -m unittest` over the refobs host subset
-  (`test_refobs_4a_end_to_end`, `envelope`, `approval`, `nonce_store`,
-  `generation_anchor`, `external_anchor`, `environment`, `challenge`,
-  `provenance`): **379 tests, OK**.
-- Ledger facts read directly: `spec/reference_jsr_gate.json` (4 slots,
-  `BLOCKED`, `release_eligible: false`), `spec/reference_observation_permits.json`
-  (0 permits, `NOT_ISSUED`, `genuine_abi_verified: "0/81"`),
-  `spec/api_contracts.json` (81 APIs, 81/81 `NOT_RUN`),
-  `tools/refobs/trust/owner_keys.json` (`"keys": []`).
+Documentation-contract check for this docs-only change (no analyzer rule
+violation is introduced):
 
-## 10. Evidence references
+- `documentation-analyzer validate-contract --root . --contract documentation.contract.json`
+- `documentation-analyzer check --root . --contract documentation.contract.json --base HEAD --format json`
+  (the same command the non-required documentation-contract workflow runs, via
+  `tools/doc_contract_ci.py`; see `docs/ci-documentation-contract.md`).
+
+Recorded evidence, not re-run by this documentation change: the refobs host
+subset (`test_refobs_4a_end_to_end`, `envelope`, `approval`, `nonce_store`,
+`generation_anchor`, `external_anchor`, `environment`, `challenge`,
+`provenance`) passed 379 tests, and the ledger facts were read directly:
+`spec/reference_jsr_gate.json` (4 slots, `BLOCKED`, `release_eligible:
+false`), `spec/reference_observation_permits.json` (0 permits, `NOT_ISSUED`,
+`genuine_abi_verified: "0/81"`), `spec/api_contracts.json` (81 APIs, 81/81
+`NOT_RUN`), `tools/refobs/trust/owner_keys.json` (`"keys": []`).
+
+## 9. Evidence references
 
 - `docs/refobs-safety.md` -- runtime composition, production gates, limits.
 - `docs/173-safety-monitor-limits.md` -- MMIO monitoring limits, GPL boundary.
@@ -201,6 +244,8 @@ Each line is a proposed separation, explicitly **not** adopted:
 - `docs/genuine-api-observation-r2.md` -- passive genuine observation already
   performed without active JSR injection.
 - `docs/84-4a-contract.md` -- `$4A` contract UNKNOWN; entry observed.
+- `docs/ci-documentation-contract.md` -- documentation-analyzer pin, contract,
+  exit-code handling.
 - `tools/refobs/{approval,permit,nonce_store,generation_anchor,external_anchor,environment,challenge,provenance,process_isolation,isolation,envelope,mmio,mediated,native_executor}.py`
 - `tools/refobs/trust/owner_keys.json`, `spec/reference_jsr_gate.json`,
   `spec/reference_observation_permits.json`, `spec/api_contracts.json`.
