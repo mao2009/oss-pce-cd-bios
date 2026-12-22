@@ -375,15 +375,18 @@ process and the generic meter counts Python lines, not native instructions.
   envelope still begins and re-verifies the pinned original/working pair and
   fails closed on any change. The approved save-data condition
   (`save_data_protected is True`) is re-checked at the native boundary.
-- **RETURN proof (4-E).** An executed RTS maps to the formal
-  `return_proven` only when: it is the penultimate record, exactly one RTS
-exists, it popped two bytes, it restored the entry stack pointer, the next
-  record starts at the post-RTS stack pointer and at the stack-derived target,
-  `END` agrees on that target, the RTS flag matches opcode `$60`, and the run
-  did not stop abnormally. A faked RETURN, an abnormal stop or a partial run is
-  never success. RTI and IRQ/NMI entry stay `UNKNOWN` (`return_proof_kind`) and
-  are refused by the return-proof check, not assumed. The native abort codes
-  are registered in `sanitize.py`.
+- **RETURN proof (4-E).** An executed return instruction maps to the formal
+  `return_proven` only when: it is the penultimate record, exactly one return
+  exists, it popped the right number of bytes (two for RTS, three for RTI), it
+  restored the entry stack pointer, the next record starts at the post-return
+  stack pointer and at the stack-derived target, `END` agrees on that target,
+  the return flag matches its opcode (`$60`/`$40`), and the run did not stop
+  abnormally. A faked RETURN, an abnormal stop or a partial run is never
+  success. An observed IRQ/BRK entry must be matched by that corroborated RTI
+  (handler entry, pre-interrupt stack, interrupted PC, restored stack); an
+  unmatched entry stays `UNKNOWN` (`return_proof_kind`) and is refused by the
+  return-proof check, not assumed. The native abort codes are registered in
+  `sanitize.py`.
 
 ### MMIO guarantee scope (4-C)
 
@@ -421,8 +424,9 @@ This is not a genuine executor and the gate stays BLOCKED. The exact gaps are:
    post-return record at the stack-derived target, `END` agreement), and an
    observed IRQ/BRK entry must be matched by that RTI; an unmatched entry stays
    `UNKNOWN` and is refused. Nested interrupts, or an RTI that restores an
-   unmasked I state, are refused rather than modelled. NMI is not a HuC6280
-   input. A dynamic MPR change still rejects the run.
+   unmasked I state, are refused rather than modelled. The PC Engine wires no
+   NMI source and the pinned core has no NMI execution path; real-hardware NMI
+   behavior is `UNKNOWN`. A dynamic MPR change still rejects the run.
 6. **No genuine ABI enablement.** The adapter is wired into the permit/envelope
    path as an explicitly marked `NATIVE` executor, but it executes a synthetic
    guest only: there is no System Card ABI claim, the JSR gate stays BLOCKED

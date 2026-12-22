@@ -82,6 +82,32 @@ class NativeExecutorRealCore(unittest.TestCase):
         self.assertFalse(observation.returned)
         self.assertFalse(observation.return_proven)
 
+    def test_rti_return_is_proven_like_rts(self):
+        # The guest pushes a synthetic interrupt frame and executes RTI, so the
+        # return proof must recognize a three-byte pop (not the RTS two).
+        run = self.executor(mode="rti", budget=16).run()
+        self.assertEqual(run.return_proof_kind, ne.RETURN_PROOF_RTI)
+        observation = run.to_observation(entry_state(run.start))
+        self.assertIsNone(observation.abort)
+        self.assertTrue(observation.returned)
+        self.assertTrue(observation.return_proven)
+
+    def test_irq_entry_is_captured_and_matched_by_its_rti(self):
+        # One IRQ entry, its handler's RTI and the interrupted BRA * are all
+        # required for the proof; an entry without the matching RTI is refused
+        # by the adapter (host tests cover that forged stream).
+        run = self.executor(mode="irq", budget=16).run()
+        entries = [record.irq for record in run.records if record.irq is not None]
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0].vector, 0xFFF8)
+        self.assertEqual(run.return_proof_kind, ne.RETURN_PROOF_RTI)
+        observation = run.to_observation(entry_state(run.start))
+        self.assertTrue(observation.return_proven)
+        # The IRQ takes with I clear and RTI restores that unmasked state, so
+        # the observation boundary (recheck_native_observation) refuses this
+        # exit with IRQ_UNMASKED_AFTER_RUN even though the return is proven.
+        self.assertFalse(observation.exit.p & 0x04)
+
     def test_over_budget(self):
         with self.assertRaisesRegex(ne.NativeRecordError, "budget"):
             self.executor(mode="spin", budget=8).run()
