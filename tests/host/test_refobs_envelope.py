@@ -53,7 +53,8 @@ def memfd_sealing_supported():
     if fcntl is None or not hasattr(fcntl, "F_ADD_SEALS") or not hasattr(os, "memfd_create"):
         return False
     try:
-        descriptor = os.memfd_create("refobs-envelope-seal-probe")
+        descriptor = os.memfd_create(
+            "refobs-envelope-seal-probe", getattr(os, "MFD_ALLOW_SEALING", 0))
     except OSError:
         return False
     try:
@@ -1528,7 +1529,7 @@ class ExecutionEnvelopeTests(unittest.TestCase):
             )
 
         outcome = self.run_envelope(
-            executor,
+            identified(executor),
             challenge=self.challenge_gate(),
             environment_provider=self.evidence_provider(),
             provenance=self.provenance_config(),
