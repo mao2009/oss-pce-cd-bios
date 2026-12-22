@@ -41,6 +41,12 @@ ENTRY = 0xE006
 # Short deadlines keep the suite fast; every run is bounded by them.
 SHORT = 0.3
 LONG = 2.0
+# A fenced survivor self-terminates: bounded, so a failed group stop cannot
+# leave it running forever.
+SURVIVOR_LIFETIME = 5.0
+# The finally path may only observe a survivor's exit, never signal it.
+EXIT_OBSERVE_SECONDS = 3.0
+EXIT_POLL_SECONDS = 0.01
 ALLOWED_MMIO = 0x1F00
 PERMIT = Permit(
     permit_id="permit-test",
@@ -572,6 +578,48 @@ class ProcessIsolationTests(unittest.TestCase):
         self.assertTrue(outcome.returned)
         self.assert_group_gone(outcome)
 
+    def test_the_child_inherits_no_bram_or_unrelated_descriptor(self):
+        # The working image crosses the boundary as a path, so the child needs
+        # no BRAM descriptor: the parent's pinned descriptor is closed with
+        # every other inherited descriptor. Direct child-side evidence, not a
+        # parent-side list (the executor runs in the forked child).
+        original, working, digest = self.bram_pair()
+        pinned = {}
+
+        class RecordingGuard(BramIsolation):
+            def begin(inner):
+                super().begin()
+                pinned["fd"] = inner._pinned_fd
+
+        guard = RecordingGuard(
+            original,
+            working,
+            expected_original_sha256=digest,
+            expected_image_sha256=digest,
+        )
+        handle = open(self.tmp / "parent-only.bin", "wb")
+        self.addCleanup(handle.close)
+        inherited_fd = handle.fileno()
+
+        def executor(context, state, limits):
+            seen = []
+            for name, fd in (("bram", pinned["fd"]), ("parent", inherited_fd)):
+                try:
+                    os.fstat(fd)
+                except OSError:
+                    seen.append(name + ":closed")
+                else:
+                    seen.append(name + ":open")
+            self.info.write_text(",".join(seen))
+            return returned_observation(state)
+
+        outcome = self.run_isolated(
+            executor, isolation=guard, working_path=working
+        )
+        self.assertIsNone(outcome.abort)
+        self.assertEqual(self.info.read_text(), "bram:closed,parent:closed")
+        self.assert_group_gone(outcome)
+
     def test_unavailable_environment_refuses_without_running_the_executor(self):
         marker = self.tmp / "executor-ran"
 
@@ -985,6 +1033,127 @@ class ProcessIsolationTests(unittest.TestCase):
         self.assertEqual(outcome.abort, pi.ABORT_BRAM_MALFORMED)
         self.assertIsNone(real._pinned_fd)
 
+    def observe_exit(self, pid, *, seconds=EXIT_OBSERVE_SECONDS):
+        """Observe ``pid``'s exit without signalling it.
+
+        The PID is not owned here: it may already have been reused, so a
+        query is the only safe operation. Returns True once the PID is gone
+        and False when the bound expires (still alive, or not ours to see).
+        """
+        end = time.monotonic() + seconds
+        while True:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return True
+            except PermissionError:
+                return False
+            if time.monotonic() >= end:
+                return False
+            time.sleep(EXIT_POLL_SECONDS)
+
+    def finish_survivor(self, survivor, confirmed_gone, *,
+                        seconds=EXIT_OBSERVE_SECONDS):
+        """Finally-path cleanup of a survivor: observe, never signal.
+
+        A pidfd opened at this point would name whatever process holds the
+        numeric PID now, not the survivor, so it cannot establish ownership
+        retroactively. The survivor is bounded and self-terminating, so a
+        failed proof leaves only an exit observation to do.
+        """
+        if survivor is None or confirmed_gone:
+            return None
+        return self.observe_exit(survivor, seconds=seconds)
+    def test_a_timed_out_group_is_stopped_and_confirmed_gone(self):
+        # The timeout path must stop the group before reaping the leader: a
+        # same-group survivor forked by the executor has to die too, and the
+        # group must be confirmed absent.
+        survivor_pid = self.tmp / "survivor.pid"
+
+        def executor(context, state, limits):
+            pid = os.fork()
+            if pid == 0:  # pragma: no cover - survivor
+                try:
+                    with open(survivor_pid, "w") as handle:
+                        handle.write(str(os.getpid()))
+                    os.closerange(3, os.sysconf("SC_OPEN_MAX"))
+                    time.sleep(SURVIVOR_LIFETIME)
+                finally:
+                    os._exit(0)
+            end = time.monotonic() + 5
+            while not survivor_pid.exists() and time.monotonic() < end:
+                time.sleep(0.001)
+            busy_forever()
+
+        survivor = None
+        confirmed_gone = False
+        try:
+            outcome = self.run_isolated(executor, limits=Limits(max_seconds=SHORT))
+            self.assertEqual(outcome.abort, pi.ABORT_DEADLINE)
+            self.assert_group_gone(outcome)
+            survivor = int(survivor_pid.read_text())
+            with self.assertRaises(ProcessLookupError):
+                os.kill(survivor, 0)
+            confirmed_gone = True
+        finally:
+            if survivor is None and survivor_pid.exists():
+                try:
+                    survivor = int(survivor_pid.read_text())
+                except ValueError:
+                    survivor = None
+            # Never signal on this path: the numeric PID (and a pidfd opened
+            # only now) may already name a different process. The survivor is
+            # bounded, so observing its exit is the whole cleanup.
+            self.finish_survivor(survivor, confirmed_gone)
+
+    def test_a_failed_group_proof_never_signals_the_survivor(self):
+        # R-01 regression: assert_group_gone raises inside the try block, so
+        # the finally path runs without a confirmed exit. No signal may be
+        # sent to the survivor PID, and no pidfd may be opened or used.
+        survivor = 4242
+        kills = []
+        observed = []
+
+        def record_kill(pid, sig):
+            kills.append((pid, sig))
+
+        with mock.patch.object(os, "kill", side_effect=record_kill), \
+                mock.patch.object(os, "killpg") as killpg, \
+                mock.patch.object(os, "pidfd_open", create=True) as pidfd_open, \
+                mock.patch.object(
+                    signal, "pidfd_send_signal", create=True
+                ) as pidfd_signal:
+            with self.assertRaises(AssertionError):
+                try:
+                    self.assert_group_gone(
+                        mock.Mock(group_gone=False, process_group=survivor)
+                    )
+                finally:
+                    observed.append(
+                        self.finish_survivor(survivor, False, seconds=0.05)
+                    )
+
+        # The survivor answered the query for the whole short bound.
+        self.assertEqual(observed, [False])
+        self.assertTrue(kills)
+        # Every call was the non-signalling existence probe, never a signal.
+        self.assertEqual({call for call in kills}, {(survivor, 0)})
+        killpg.assert_not_called()
+        pidfd_open.assert_not_called()
+        pidfd_signal.assert_not_called()
+
+    def test_a_confirmed_gone_survivor_gets_no_signal_or_query(self):
+        with mock.patch.object(os, "kill") as kill, \
+                mock.patch.object(os, "killpg") as killpg, \
+                mock.patch.object(os, "pidfd_open", create=True) as pidfd_open, \
+                mock.patch.object(
+                    signal, "pidfd_send_signal", create=True
+                ) as pidfd_signal:
+            self.assertIsNone(self.finish_survivor(4242, True))
+        kill.assert_not_called()
+        killpg.assert_not_called()
+        pidfd_open.assert_not_called()
+        pidfd_signal.assert_not_called()
     def test_a_same_group_survivor_is_stopped_before_the_result_is_accepted(self):
         # CR-01: the executor spawns a child in the same process group that
         # closes its copy of the result pipe and stays alive. The leader then
@@ -1339,6 +1508,18 @@ class ProcessIsolationTests(unittest.TestCase):
         self.assertFalse(marker.exists())
         self.assertIsNone(outcome.process_group)
 
+    def test_a_lost_child_is_never_signalled_during_teardown(self):
+        # ECHILD means the PID may already be reused: the teardown may query
+        # the group but must never send a signal to the numeric PID.
+        with mock.patch.object(pi, "_child_state", return_value="running"), \
+                mock.patch.object(pi, "_leader_state", return_value="lost"), \
+                mock.patch.object(pi.os, "kill") as kill, \
+                mock.patch.object(pi.os, "killpg") as killpg, \
+                mock.patch.object(pi, "_await_group_gone", return_value=True):
+            self.assertFalse(pi._teardown_after_fork(4242))
+        kill.assert_not_called()
+        killpg.assert_not_called()
+
     def test_teardown_of_a_gone_child_signals_nothing(self):
         with mock.patch.object(pi, "_child_state", return_value="gone"), \
                 mock.patch.object(pi, "_await_group_gone", return_value=True), \
@@ -1347,6 +1528,81 @@ class ProcessIsolationTests(unittest.TestCase):
             self.assertTrue(pi._teardown_after_fork(4242))
         kill.assert_not_called()
         killpg.assert_not_called()
+
+    def test_an_esrch_from_the_stop_ends_the_teardown(self):
+        # R-01: ESRCH on SIGSTOP confirms the PID is gone; nothing may be
+        # sent to it afterwards (no freeze probe, no group probe, no kill).
+        with mock.patch.object(pi, "_leader_state", return_value="running"), \
+                mock.patch.object(pi.os, "kill",
+                                  side_effect=ProcessLookupError) as kill, \
+                mock.patch.object(pi, "_leader_frozen") as frozen, \
+                mock.patch.object(pi.os, "getpgid") as getpgid, \
+                mock.patch.object(pi.os, "killpg") as killpg, \
+                mock.patch.object(pi, "_reap_bounded", return_value=None):
+            self.assertEqual(pi._stop_group_and_reap(4242), (None, False))
+        self.assertEqual(
+            [call.args[1] for call in kill.call_args_list], [signal.SIGSTOP]
+        )
+        frozen.assert_not_called()
+        getpgid.assert_not_called()
+        killpg.assert_not_called()
+
+    def test_an_esrch_from_the_group_probe_sends_no_leader_kill(self):
+        # R-01: getpgid answering ESRCH means the leader disappeared; the
+        # direct SIGKILL must not follow the confirmed answer.
+        with mock.patch.object(pi, "_leader_state", return_value="running"), \
+                mock.patch.object(pi, "_leader_frozen", return_value="frozen"), \
+                mock.patch.object(pi.os, "kill") as kill, \
+                mock.patch.object(pi.os, "getpgid",
+                                  side_effect=ProcessLookupError), \
+                mock.patch.object(pi, "_reap_bounded", return_value=None):
+            self.assertEqual(pi._stop_group_and_reap(4242), (None, True))
+        self.assertEqual(
+            [call.args[1] for call in kill.call_args_list], [signal.SIGSTOP]
+        )
+
+    def test_an_esrch_from_the_group_kill_sends_no_leader_kill(self):
+        # R-01: killpg answering ESRCH confirms the group (and therefore its
+        # unreaped leader) is gone; the direct SIGKILL must not follow.
+        with mock.patch.object(pi, "_leader_state", return_value="running"), \
+                mock.patch.object(pi, "_leader_frozen", return_value="frozen"), \
+                mock.patch.object(pi.os, "kill") as kill, \
+                mock.patch.object(pi.os, "getpgid", return_value=4242), \
+                mock.patch.object(pi.os, "killpg",
+                                  side_effect=ProcessLookupError), \
+                mock.patch.object(pi, "_reap_bounded", return_value=None):
+            self.assertEqual(pi._stop_group_and_reap(4242), (None, True))
+        self.assertEqual(
+            [call.args[1] for call in kill.call_args_list], [signal.SIGSTOP]
+        )
+
+    def test_an_unreadable_group_reproves_ownership_before_the_leader_kill(self):
+        # R-01: when getpgid cannot answer, ownership is queried again before
+        # the direct kill; a lost/unknown answer sends nothing.
+        with mock.patch.object(
+                    pi, "_leader_state", side_effect=["running", "lost"]), \
+                mock.patch.object(pi, "_leader_frozen", return_value="frozen"), \
+                mock.patch.object(pi.os, "kill") as kill, \
+                mock.patch.object(pi.os, "getpgid", side_effect=OSError("probe")), \
+                mock.patch.object(pi, "_reap_bounded", return_value=None):
+            self.assertEqual(pi._stop_group_and_reap(4242), (None, True))
+        self.assertEqual(
+            [call.args[1] for call in kill.call_args_list], [signal.SIGSTOP]
+        )
+
+    def test_an_already_done_leader_is_not_stopped_again(self):
+        # R-01: a stopped/exited leader cannot run, so SIGSTOP is redundant;
+        # the group is still cleaned up for same-group survivors.
+        with mock.patch.object(pi, "_leader_state", return_value="done"), \
+                mock.patch.object(pi.os, "kill") as kill, \
+                mock.patch.object(pi.os, "getpgid", return_value=4242), \
+                mock.patch.object(pi.os, "killpg") as killpg, \
+                mock.patch.object(pi, "_reap_bounded", return_value=0):
+            self.assertEqual(pi._stop_group_and_reap(4242), (0, True))
+        self.assertEqual(
+            [call.args[1] for call in kill.call_args_list], [signal.SIGKILL]
+        )
+        killpg.assert_called_once_with(4242, signal.SIGKILL)
 
     # -- mediated enforcement on the formal call path (R-01/R-02/R-03) -----
 
@@ -1676,6 +1932,37 @@ class ProcessIsolationTests(unittest.TestCase):
             self.assertEqual(pi._unseen_kernel_tasks(), 2)
             self.assertTrue(pi._no_competing_reaper_thread())
             self.assertFalse(pi._no_competing_reaper_thread(strict=True))
+
+    def test_an_unrepresented_kernel_task_refuses_the_strict_run_path(self):
+        marker = self.tmp / "executor-ran"
+
+        def executor(context, state, limits):
+            marker.write_text("ran")
+            return returned_observation(state)
+
+        with mock.patch.object(pi, "_unseen_kernel_tasks", return_value=1):
+            refused = pi.ProcessIsolation(strict=True).run(
+                executor=synthetic(executor),
+                state=entry_state(),
+                limits=Limits(max_seconds=LONG),
+            )
+        self.assertEqual(refused.abort, pi.ABORT_UNAVAILABLE)
+        self.assertFalse(marker.exists())
+        self.assertIsNone(refused.process_group)
+
+        # The default contract is unchanged: the task table is not consulted.
+        with mock.patch.object(
+            pi, "_unseen_kernel_tasks",
+            side_effect=AssertionError("must not be consulted"),
+        ):
+            accepted = pi.ProcessIsolation().run(
+                executor=synthetic(executor),
+                state=entry_state(),
+                limits=Limits(max_seconds=LONG),
+            )
+        self.assertIsNone(accepted.abort)
+        self.assertTrue(accepted.returned)
+        self.assert_group_gone(accepted)
 
     def test_an_inconsistent_task_snapshot_refuses_in_strict_mode(self):
         # /proc listed one task but enumerate() reports two live threads: the

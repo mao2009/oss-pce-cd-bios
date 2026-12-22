@@ -36,6 +36,12 @@ Design:
 - **One executor classification.** The marker is classified exactly as in the
   runner: an unmarked (or spoofed) executor is refused and genuine execution
   stays disabled.
+- **Minimal descriptor inheritance.** The child keeps only stdin/stdout/stderr
+  and the one result-pipe write end it needs. Every other inherited descriptor
+  is closed by ``/proc/self/fd`` enumeration -- the pinned BRAM descriptor
+  included, because the working image crosses the boundary as a path, not as a
+  descriptor -- and a sweep that cannot prove closure refuses instead of
+  running the executor with an unknown inherited set.
 - **Mediated child.** When the caller passes ``policy`` and ``permit``, the
   child enforces entry preflight, the ``MediatedMachine`` MMIO pre-block and
   the ``InstructionMeter`` under the budget. The parent re-validates the
@@ -612,6 +618,10 @@ def _write_record(fd, record):
 def _close_inherited_fds(keep):
     """Close every inherited descriptor but stdio and ``keep``.
 
+    The working BRAM image is handed to the child as a path, so the parent's
+    pinned BRAM descriptor is not needed here and is closed like any other
+    inherited descriptor: the child keeps no capability it does not use.
+
     Returns ``True`` only when every descriptor is known closed. ``/proc``
     enumeration is the only portable way to see descriptors that sit above a
     lowered soft ``RLIMIT_NOFILE``, so when it is unavailable -- or a close
@@ -919,9 +929,10 @@ def _stop_group_and_reap(pid):
 
     Order (all while ``pid`` is still unreaped, so the id is reserved):
 
-    1. ``SIGSTOP`` the leader. Once confirmed stopped or exited, it cannot
-       create its session/group or a member after this point -- this closes
-       the fork-to-``setsid`` race where an early ``killpg`` sees ``ESRCH``
+    1. ``SIGSTOP`` the leader, unless a probe already finds it stopped or
+       exited. Once confirmed stopped or exited, it cannot create its
+       session/group or a member after this point -- this closes the
+       fork-to-``setsid`` race where an early ``killpg`` sees ``ESRCH``
        and a later direct kill would leave a fresh group behind.
     2. Read ``getpgid(pid)``. Only when it is ``pid`` (the child leads its own
        group) is ``SIGKILL`` sent to the group. Otherwise the group does not
@@ -935,19 +946,30 @@ def _stop_group_and_reap(pid):
     not be reaped) and whether the leader was confirmed unable to run. An
     unconfirmed freeze is never reported as a safe cleanup: the caller keeps
     it fail-closed even if the group query happens to look empty.
+
+    Every ``ESRCH`` (``ProcessLookupError``) is terminal. It confirms that the
+    numeric id no longer names a process, so no signal may be sent after it --
+    not to the leader and not to its group. When the group cannot be read at
+    all, ownership is probed again before the direct kill, and a lost or
+    unknown answer sends nothing.
     """
     # Ownership first, signal second: only a probe that proves the child is
     # still ours may be followed by any signal.
     first = _leader_state(pid)
     if first in ("lost", "unknown"):
         return None, False
-    try:
-        os.kill(pid, signal.SIGSTOP)
-    except ProcessLookupError:
-        pass
-    except PermissionError:
-        # The id no longer belongs to us: send nothing else.
-        return None, False
+    if first == "running":
+        try:
+            os.kill(pid, signal.SIGSTOP)
+        except ProcessLookupError:
+            # ESRCH: the PID is gone, send nothing else.
+            return _reap_bounded(pid), False
+        except PermissionError:
+            # The id no longer belongs to us: send nothing else.
+            return None, False
+    # A leader that is already stopped or exited ("done") cannot run, so the
+    # freeze confirms at once and no SIGSTOP is sent to it again. The probe is
+    # still repeated before the group id is trusted, exactly as after a stop.
     frozen = _leader_frozen(pid)
     if frozen in ("lost", "unknown"):
         # The PID may already belong to an unrelated process, or ownership
@@ -956,12 +978,22 @@ def _stop_group_and_reap(pid):
     confirmed = frozen == "frozen"
     try:
         group = os.getpgid(pid)
+    except ProcessLookupError:
+        # ESRCH: the PID disappeared after the probe; never signal it again.
+        return _reap_bounded(pid), confirmed
     except OSError:
+        # The group cannot be read. Re-prove ownership before the direct
+        # kill with the same probe; lost or unknown sends nothing.
+        if _leader_state(pid) in ("lost", "unknown"):
+            return _reap_bounded(pid), confirmed
         group = None
     if group == pid:
         try:
             os.killpg(pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
+        except ProcessLookupError:
+            # The group is gone and the leader belongs to it: no signal.
+            return _reap_bounded(pid), confirmed
+        except PermissionError:
             pass
     try:
         os.kill(pid, signal.SIGKILL)
