@@ -291,7 +291,8 @@ def open_verified_input(path, expected_sha256):
         raise Refused("PROVENANCE_MEMFD_UNAVAILABLE")
     try:
         private = os.memfd_create(
-            "refobs-verified-input", getattr(os, "MFD_CLOEXEC", 0))
+            "refobs-verified-input",
+            getattr(os, "MFD_CLOEXEC", 0) | getattr(os, "MFD_ALLOW_SEALING", 0))
     except OSError:
         raise Refused("PROVENANCE_MEMFD_UNAVAILABLE") from None
     try:
