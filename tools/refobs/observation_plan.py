@@ -1,23 +1,27 @@
 """Preparation plan for the first genuine $4A ABI observation (Issues #1016/#84).
 
 This module is preparation machinery only. It builds a frozen, inspectable plan
-for one bounded observation of $4A at $E0DE and reduces an observation to a
-sanitized artifact. It never executes the reference callee, never calls an
-executor, and never fixes an unobserved ABI behavior: no $4A input, output,
-clobber, error code or return instruction is assumed or promoted.
+for one bounded observation of $4A at $E0DE, connects that plan to the inputs
+one enveloped run needs, and reduces an observation to a sanitized artifact. It
+never executes the reference callee, never calls an executor, and never fixes
+an unobserved ABI behavior: no $4A input, output, clobber, error code or return
+instruction is assumed or promoted.
 
 Nothing here changes a gate. Genuine execution stays structurally disabled
 (``GENUINE_EXECUTION_DISABLED``), the reference-JSR gate stays BLOCKED, ABI
 VERIFIED stays 0/81, nothing is DEV_CALLABLE or release-eligible, the MMIO
 allowlist stays empty and $1802/$1804/$1402/$1403 stay refused.
 """
+import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 
 from . import preflight
 from .approval import ApprovalRecord
+from .authority import ExecutionBinding
 from .contract import EntryState, Limits, Observation, Refused
-from .permit import DEFAULT_CEILINGS
+from .executors import executor_identity
+from .permit import DEFAULT_CEILINGS, is_sha256
 from .sanitize import sanitize_code
 from .slots.slot_4a import API_ID, ENTRY, SLOT, Slot4AAdapter
 
@@ -38,6 +42,11 @@ PRECONDITION_CODES = (
 RETURN_PROVEN_RTS = "RTS"
 RETURN_PROVEN_RTI = "RTI"
 RETURN_UNKNOWN = "UNKNOWN"
+
+#: Fixed keyword fields ``ExecutionEnvelope.run`` consumes.
+#: :meth:`PreparedObservation.envelope_kwargs` returns exactly these keys, so
+#: the envelope needs no import of this module.
+ENVELOPE_KEYWORDS = ("binding", "limits", "state", "executor")
 
 #: Fixed keys of :func:`capture_state`.
 STATE_KEYS = (
@@ -131,6 +140,43 @@ class ObservationPlan:
             for condition in self.preconditions
             if not condition.satisfied
         )
+
+
+@dataclass(frozen=True)
+class PreparedObservation:
+    """Validated inputs for one enveloped $4A observation attempt.
+
+    It deliberately holds no executor: :meth:`envelope_kwargs` takes one and
+    re-checks its declared identity against ``executor_id``, so an executor
+    cannot be substituted after preparation. The ``$4A`` input ABI stays a
+    HYPOTHESIS: nothing here fixes an input range or behavior.
+    """
+
+    binding: ExecutionBinding
+    limits: Limits
+    state: EntryState
+    executor_id: str
+
+    def envelope_kwargs(self, executor):
+        """Exactly the keywords ``ExecutionEnvelope.run`` needs.
+
+        The executor's identity is re-derived here, never trusted from the
+        caller: a missing token is ``EXECUTOR_IDENTITY_MISSING`` and a
+        different token is ``EXECUTOR_IDENTITY_MISMATCH``. Preparation itself
+        never calls the executor.
+        """
+        identity = executor_identity(executor)
+        if identity is None:
+            raise Refused("EXECUTOR_IDENTITY_MISSING")
+        if identity != self.executor_id:
+            raise Refused("EXECUTOR_IDENTITY_MISMATCH")
+        fields = {
+            "binding": self.binding,
+            "limits": self.limits,
+            "state": self.state,
+            "executor": executor,
+        }
+        return {key: fields[key] for key in ENVELOPE_KEYWORDS}
 
 
 @dataclass(frozen=True)
@@ -246,6 +292,151 @@ def build_plan(*, entry_state, limits, approval, preparation):
         limits=limits,
         approval_draft=approval.canonical_payload(),
         preconditions=preconditions,
+    )
+
+
+#: Draft fields preparation cross-checks against the caller's records.
+_DRAFT_KEYS = (
+    "slot",
+    "entry",
+    "run_id",
+    "rom_sha256",
+    "bram_image_sha256",
+    "limits",
+    "executor_id",
+)
+
+
+def _approval_draft(plan):
+    """The plan's unsigned approval payload, shape-checked before it is read."""
+    draft = plan.approval_draft
+    if not isinstance(draft, Mapping):
+        raise Refused("PLAN_INVALID")
+    if any(key not in draft for key in _DRAFT_KEYS):
+        raise Refused("PLAN_INVALID")
+    limits = draft["limits"]
+    if not isinstance(limits, Mapping):
+        raise Refused("PLAN_INVALID")
+    if any(
+        key not in limits
+        for key in ("max_calls", "max_instructions", "max_seconds_ms")
+    ):
+        raise Refused("PLAN_INVALID")
+    return draft
+
+
+def _adapter_matches_plan(adapter, plan):
+    """True only for the $4A adapter identity the plan was built for."""
+    try:
+        return (
+            adapter.slot == SLOT
+            and adapter.entry == ENTRY
+            and adapter.slot == plan.slot
+            and adapter.entry == plan.entry
+            and adapter.api_id == plan.api_id
+        )
+    except Exception:
+        return False
+
+
+def _require_isolation(isolation, binding):
+    """Refuse unless the BRAM guard is begun, disposable and digest-pinned."""
+    try:
+        begun = isolation.begun
+        working = os.fspath(isolation.working_path)
+        original = os.fspath(isolation.original_path)
+        expected_original = isolation.expected_original_sha256
+        expected_image = isolation.expected_image_sha256
+    except Exception:
+        raise Refused("BRAM_ISOLATION_MISSING") from None
+    if begun is not True:
+        raise Refused("BRAM_ISOLATION_NOT_STARTED")
+    try:
+        same_path = os.path.realpath(original) == os.path.realpath(working)
+    except (TypeError, ValueError, OSError):
+        raise Refused("BRAM_ISOLATION_MISSING") from None
+    if same_path:
+        raise Refused("BRAM_NOT_DISPOSABLE_COPY")
+    if not (is_sha256(expected_original) and is_sha256(expected_image)):
+        raise Refused("BRAM_ISOLATION_UNPINNED")
+    if expected_image != binding.bram_image_sha256:
+        raise Refused("BRAM_ISOLATION_MISMATCH")
+
+
+def prepare_execution(
+    plan, *, approval, binding, limits, executor_id, adapter, isolation
+):
+    """Validate one plan against the run inputs and prepare its envelope call.
+
+    Every precondition is checked first, in declaration order, and the first
+    unmet one is refused with its fixed code. The adapter identity, the
+    approval draft, the binding, the limits and the executor id must all agree
+    with the plan, and the BRAM guard must already be begun on a distinct,
+    pinned disposable copy. Nothing is executed here: no executor is called and
+    the returned :class:`PreparedObservation` only exposes the envelope inputs
+    through :meth:`PreparedObservation.envelope_kwargs`.
+    """
+    if not isinstance(plan, ObservationPlan):
+        raise Refused("PLAN_INVALID")
+    if tuple(condition.code for condition in plan.preconditions) != PRECONDITION_CODES:
+        raise Refused("PLAN_INVALID")
+    unmet = plan.unmet_conditions()
+    if unmet:
+        raise Refused(unmet[0])
+    _validate_entry_state(plan.entry_state)
+
+    if not isinstance(approval, ApprovalRecord):
+        raise Refused("PLAN_APPROVAL_INVALID")
+    if not isinstance(binding, ExecutionBinding):
+        raise Refused("PLAN_BINDING_INVALID")
+    if not isinstance(limits, Limits):
+        raise Refused("PLAN_LIMITS_INVALID")
+    if not _adapter_matches_plan(adapter, plan):
+        raise Refused("PLAN_ADAPTER_MISMATCH")
+
+    draft = _approval_draft(plan)
+    payload = approval.canonical_payload()
+    if payload["slot"] != draft["slot"]:
+        raise Refused("APPROVAL_SLOT_MISMATCH")
+    if payload["entry"] != draft["entry"]:
+        raise Refused("APPROVAL_ENTRY_MISMATCH")
+    if payload["run_id"] != draft["run_id"]:
+        raise Refused("APPROVAL_RUN_MISMATCH")
+    if payload["rom_sha256"] != draft["rom_sha256"]:
+        raise Refused("APPROVAL_ROM_SHA256_MISMATCH")
+    if payload["bram_image_sha256"] != draft["bram_image_sha256"]:
+        raise Refused("APPROVAL_BRAM_SHA256_MISMATCH")
+    if payload["limits"] != draft["limits"]:
+        raise Refused("APPROVAL_LIMITS_MISMATCH")
+    if payload["executor_id"] != draft["executor_id"]:
+        raise Refused("APPROVAL_EXECUTOR_MISMATCH")
+    if payload != draft:
+        raise Refused("APPROVAL_DRAFT_MISMATCH")
+
+    if binding.slot != draft["slot"]:
+        raise Refused("BINDING_SLOT_MISMATCH")
+    if binding.entry != draft["entry"]:
+        raise Refused("BINDING_ENTRY_MISMATCH")
+    if binding.run_id != draft["run_id"]:
+        raise Refused("BINDING_RUN_MISMATCH")
+    if binding.rom_sha256 != draft["rom_sha256"]:
+        raise Refused("BINDING_ROM_SHA256_MISMATCH")
+    if binding.bram_image_sha256 != draft["bram_image_sha256"]:
+        raise Refused("BINDING_BRAM_SHA256_MISMATCH")
+
+    if executor_id != approval.executor_id:
+        raise Refused("APPROVAL_EXECUTOR_MISMATCH")
+    if approval.limits != limits:
+        raise Refused("APPROVAL_LIMITS_MISMATCH")
+    if plan.limits != limits:
+        raise Refused("PLAN_LIMITS_MISMATCH")
+
+    _require_isolation(isolation, binding)
+    return PreparedObservation(
+        binding=binding,
+        limits=limits,
+        state=plan.entry_state,
+        executor_id=executor_id,
     )
 
 
