@@ -16,8 +16,9 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from refobs import observation_plan as OP  # noqa: E402
 from refobs.approval import ApprovalRecord  # noqa: E402
+from refobs.authority import ExecutionBinding  # noqa: E402
 from refobs.contract import EntryState, Limits, Observation, Refused  # noqa: E402
-from refobs.slots.slot_4a import ENTRY, SLOT  # noqa: E402
+from refobs.slots.slot_4a import ENTRY, SLOT, Slot4AAdapter  # noqa: E402
 
 WORK_RAM_MPR = (0xFF, 0xF8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00)
 
@@ -86,6 +87,67 @@ def make_plan(**overrides):
     }
     fields.update(overrides)
     return OP.build_plan(**fields)
+
+
+def make_binding(**overrides):
+    fields = {
+        "slot": SLOT,
+        "entry": ENTRY,
+        "run_id": "run-4a-1",
+        "rom_sha256": "a" * 64,
+        "bram_image_sha256": "b" * 64,
+        "environment_id": "host-test-environment",
+    }
+    fields.update(overrides)
+    return ExecutionBinding(**fields)
+
+
+class FakeIsolation:
+    """Inspectable BRAM guard stand-in: preparation only reads its facts."""
+
+    def __init__(self, *, begun=True, original_path="/tmp/original.bram",
+                 working_path="/tmp/working.bram",
+                 expected_original_sha256="d" * 64,
+                 expected_image_sha256="b" * 64):
+        self.begun = begun
+        self.original_path = original_path
+        self.working_path = working_path
+        self.expected_original_sha256 = expected_original_sha256
+        self.expected_image_sha256 = expected_image_sha256
+
+
+class SyntheticExecutor:
+    """Synthetic executor: records its calls and returns a synthetic observation."""
+
+    _refobs_executor_id = "host-model.synthetic-test"
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, state, limits):
+        self.calls.append((state, limits))
+        return make_observation(entry=state, exit=state)
+
+
+class EnvelopeDouble:
+    """Duck-typed stand-in exposing only ExecutionEnvelope.run's keywords."""
+
+    def run(self, *, binding, limits, state, executor):
+        return executor(state, limits)
+
+
+def make_prepared(**overrides):
+    fields = {
+        "plan": make_plan(),
+        "approval": make_approval(),
+        "binding": make_binding(),
+        "limits": make_limits(),
+        "executor_id": "host-model.synthetic-test",
+        "adapter": Slot4AAdapter(),
+        "isolation": FakeIsolation(),
+    }
+    fields.update(overrides)
+    return OP.prepare_execution(**fields)
 
 
 def make_observation(**overrides):
@@ -540,6 +602,218 @@ class ReturnEvidenceTests(unittest.TestCase):
         for value in (None, object(), "RTS", {"return_proven": True}):
             with self.subTest(value=value):
                 self.assertEqual(OP.return_evidence(value), OP.RETURN_UNKNOWN)
+
+
+class PrepareExecutionTests(unittest.TestCase):
+    def assert_refused(self, code, **overrides):
+        with self.assertRaises(Refused) as caught:
+            make_prepared(**overrides)
+        self.assertEqual(caught.exception.code, code)
+
+    def test_preparation_succeeds_when_everything_matches(self):
+        binding = make_binding()
+        limits = make_limits()
+        prepared = make_prepared(binding=binding, limits=limits)
+        self.assertIsInstance(prepared, OP.PreparedObservation)
+        self.assertEqual(prepared.binding, binding)
+        self.assertEqual(prepared.limits, limits)
+        self.assertEqual(prepared.state, make_entry_state())
+        self.assertEqual(prepared.executor_id, "host-model.synthetic-test")
+        with self.assertRaises(FrozenInstanceError):
+            prepared.limits = limits
+
+    def test_non_plan_is_refused(self):
+        for plan in (None, {}, make_plan().approval_draft):
+            with self.subTest(plan=type(plan).__name__):
+                self.assert_refused("PLAN_INVALID", plan=plan)
+
+    def test_each_unmet_precondition_is_refused_first(self):
+        cases = {
+            "SYNTHETIC_ROM_TARGET_REGISTERED": {
+                "preparation": make_preparation(synthetic_rom_registered=False)
+            },
+            "DISPOSABLE_BRAM_IMAGE_DISTINCT": {
+                "preparation": make_preparation(
+                    bram_image_distinct_from_original=False
+                )
+            },
+            "SAVE_DATA_PROTECTED": {
+                "approval": make_approval(save_data_protected=False)
+            },
+            "ENVIRONMENT_PINNED": {
+                "preparation": make_preparation(environment_pinned=False)
+            },
+            "EXECUTOR_IDENTITY_PINNED": {
+                "preparation": make_preparation(executor_identity_pinned=False)
+            },
+            "MMIO_ALLOWLIST_EMPTY": {
+                "preparation": make_preparation(mmio_allowlist=(0x1802,))
+            },
+            "SLOT_ENTRY_MATCH_ADAPTER": {
+                "approval": make_approval(slot=2, entry=0xE006)
+            },
+        }
+        for code, overrides in cases.items():
+            with self.subTest(code=code):
+                self.assert_refused(code, plan=make_plan(**overrides))
+
+    def test_unavailable_adapter_precondition_is_refused_first(self):
+        class UnavailableAdapter:
+            slot = SLOT
+            entry = ENTRY
+            api_id = "slot-other"
+
+            def input_domain(self):
+                return {}
+
+            def validate_inputs(self, values):
+                return {}
+
+            def classify(self, observation):
+                return {}
+
+        with mock.patch.object(OP, "Slot4AAdapter", UnavailableAdapter):
+            plan = make_plan()
+        self.assert_refused("SLOT_4A_ADAPTER_AVAILABLE", plan=plan)
+
+    def test_adapter_identity_must_match_the_plan(self):
+        class WrongAdapter:
+            def __init__(self, **fields):
+                self.__dict__.update(fields)
+
+        cases = (
+            WrongAdapter(slot=0x02, entry=ENTRY, api_id="slot-4a"),
+            WrongAdapter(slot=SLOT, entry=0xE006, api_id="slot-4a"),
+            WrongAdapter(slot=SLOT, entry=ENTRY, api_id="slot-other"),
+            object(),
+        )
+        for adapter in cases:
+            with self.subTest(adapter=type(adapter).__name__):
+                self.assert_refused("PLAN_ADAPTER_MISMATCH", adapter=adapter)
+
+    def test_approval_must_agree_with_the_plan_draft(self):
+        cases = (
+            (make_approval(slot=2), "APPROVAL_SLOT_MISMATCH"),
+            (make_approval(entry=0xE006), "APPROVAL_ENTRY_MISMATCH"),
+            (make_approval(run_id="run-other"), "APPROVAL_RUN_MISMATCH"),
+            (make_approval(rom_sha256="e" * 64), "APPROVAL_ROM_SHA256_MISMATCH"),
+            (
+                make_approval(bram_image_sha256="f" * 64),
+                "APPROVAL_BRAM_SHA256_MISMATCH",
+            ),
+            (
+                make_approval(limits=make_limits(max_instructions=999)),
+                "APPROVAL_LIMITS_MISMATCH",
+            ),
+            (
+                make_approval(executor_id="host-model.other"),
+                "APPROVAL_EXECUTOR_MISMATCH",
+            ),
+            (make_approval(nonce="2" * 64), "APPROVAL_DRAFT_MISMATCH"),
+            ({}, "PLAN_APPROVAL_INVALID"),
+        )
+        for approval, code in cases:
+            with self.subTest(code=code):
+                self.assert_refused(code, approval=approval)
+
+    def test_binding_must_agree_with_the_plan_draft(self):
+        cases = (
+            (make_binding(slot=2), "BINDING_SLOT_MISMATCH"),
+            (make_binding(entry=0xE006), "BINDING_ENTRY_MISMATCH"),
+            (make_binding(run_id="run-other"), "BINDING_RUN_MISMATCH"),
+            (make_binding(rom_sha256="e" * 64), "BINDING_ROM_SHA256_MISMATCH"),
+            (
+                make_binding(bram_image_sha256="f" * 64),
+                "BINDING_BRAM_SHA256_MISMATCH",
+            ),
+            ({}, "PLAN_BINDING_INVALID"),
+        )
+        for binding, code in cases:
+            with self.subTest(code=code):
+                self.assert_refused(code, binding=binding)
+
+    def test_limits_and_executor_id_must_agree_with_the_plan(self):
+        self.assert_refused(
+            "APPROVAL_LIMITS_MISMATCH", limits=make_limits(max_instructions=999)
+        )
+        self.assert_refused("PLAN_LIMITS_INVALID", limits={"max_calls": 1})
+        self.assert_refused(
+            "APPROVAL_EXECUTOR_MISMATCH", executor_id="host-model.other"
+        )
+
+    def test_isolation_must_be_begun_disposable_and_pinned(self):
+        cases = (
+            (FakeIsolation(begun=False), "BRAM_ISOLATION_NOT_STARTED"),
+            (
+                FakeIsolation(
+                    original_path="/tmp/same.bram", working_path="/tmp/same.bram"
+                ),
+                "BRAM_NOT_DISPOSABLE_COPY",
+            ),
+            (FakeIsolation(expected_original_sha256=None), "BRAM_ISOLATION_UNPINNED"),
+            (FakeIsolation(expected_image_sha256="c" * 64), "BRAM_ISOLATION_MISMATCH"),
+            (object(), "BRAM_ISOLATION_MISSING"),
+        )
+        for isolation, code in cases:
+            with self.subTest(code=code):
+                self.assert_refused(code, isolation=isolation)
+
+    def test_preparation_never_calls_an_executor(self):
+        from refobs import envelope, runner
+
+        with mock.patch.object(runner.ReferenceRunner, "run") as runner_run:
+            with mock.patch.object(
+                envelope.ExecutionEnvelope, "run"
+            ) as envelope_run:
+                make_prepared()
+        runner_run.assert_not_called()
+        envelope_run.assert_not_called()
+
+    def test_envelope_kwargs_are_exactly_the_envelope_keywords(self):
+        prepared = make_prepared()
+        executor = SyntheticExecutor()
+        kwargs = prepared.envelope_kwargs(executor)
+        self.assertEqual(tuple(kwargs), OP.ENVELOPE_KEYWORDS)
+        self.assertEqual(
+            set(kwargs), {"binding", "limits", "state", "executor"}
+        )
+        self.assertEqual(kwargs["binding"], make_binding())
+        self.assertEqual(kwargs["limits"], make_limits())
+        self.assertEqual(kwargs["state"], make_entry_state())
+        self.assertIs(kwargs["executor"], executor)
+
+    def test_prepared_fields_are_sufficient_for_an_envelope_double(self):
+        prepared = make_prepared()
+        executor = SyntheticExecutor()
+        observation = EnvelopeDouble().run(**prepared.envelope_kwargs(executor))
+        self.assertIsInstance(observation, Observation)
+        self.assertEqual(executor.calls, [(make_entry_state(), make_limits())])
+        self.assertEqual(
+            tuple(OP.observation_artifact(observation)), OP.ARTIFACT_KEYS
+        )
+
+    def test_envelope_kwargs_refuses_a_missing_executor_identity(self):
+        class AnonymousExecutor:
+            def __call__(self, state, limits):
+                return make_observation(entry=state, exit=state)
+
+        with self.assertRaises(Refused) as caught:
+            make_prepared().envelope_kwargs(AnonymousExecutor())
+        self.assertEqual(caught.exception.code, "EXECUTOR_IDENTITY_MISSING")
+
+    def test_envelope_kwargs_refuses_executor_substitution(self):
+        class OtherExecutor(SyntheticExecutor):
+            _refobs_executor_id = "host-model.other"
+
+        with self.assertRaises(Refused) as caught:
+            make_prepared().envelope_kwargs(OtherExecutor())
+        self.assertEqual(caught.exception.code, "EXECUTOR_IDENTITY_MISMATCH")
+
+    def test_envelope_kwargs_does_not_call_the_executor(self):
+        executor = mock.Mock()
+        executor._refobs_executor_id = "host-model.synthetic-test"
+        make_prepared().envelope_kwargs(executor)
+        executor.assert_not_called()
 
 
 class NoExecutionTests(unittest.TestCase):
