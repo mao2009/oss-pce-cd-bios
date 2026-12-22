@@ -1377,7 +1377,43 @@ class NativeProbeExecutor:
                 return False
             time.sleep(_POLL_SECONDS)
 
-    def _launch(self, expected_rom_sha256=None, deadline=None):
+    def _require_verified_input(self, descriptor, expected_rom_sha256):
+        """Validate an already verified sealed descriptor without a path open.
+
+        ``descriptor`` was opened and hashed by :mod:`refobs.provenance` and is
+        owned by the caller: it is never closed here. Its bytes are re-checked
+        against the synthetic registry and the permit digest, so a descriptor
+        verified for a different input cannot be executed as this BIOS
+        (``NATIVE_ROM_SHA256_MISMATCH``). Only the two registered sizes are
+        read, so an arbitrary descriptor cannot force an unbounded read.
+        """
+        if type(descriptor) is not int or descriptor < 0:
+            raise Refused(ABORT_ROM_UNAVAILABLE)
+        try:
+            info = os.fstat(descriptor)
+        except OSError:
+            raise Refused(ABORT_ROM_UNAVAILABLE) from None
+        if not stat.S_ISREG(info.st_mode):
+            raise Refused(ABORT_ROM_UNAVAILABLE)
+        if info.st_size not in SYNTHETIC_BIOS_SIZES:
+            # Only those sizes can be a registered synthetic fixture, so an
+            # arbitrary descriptor is refused before any read.
+            raise Refused(ABORT_INPUT_NOT_SYNTHETIC)
+        try:
+            data = os.pread(descriptor, info.st_size, 0)
+        except OSError:
+            raise Refused(ABORT_ROM_UNAVAILABLE) from None
+        if len(data) != info.st_size:
+            raise Refused(ABORT_ROM_UNAVAILABLE)
+        digest = hashlib.sha256(data).hexdigest()
+        if digest not in SYNTHETIC_BIOS_SHA256:
+            raise Refused(ABORT_INPUT_NOT_SYNTHETIC)
+        if expected_rom_sha256 is not None and digest != expected_rom_sha256:
+            raise Refused(ABORT_ROM_MISMATCH)
+        return descriptor
+
+    def _launch(self, expected_rom_sha256=None, deadline=None,
+                verified_input_fd=None):
         if deadline is not None and (type(deadline) not in (int, float)
                                      or not math.isfinite(deadline)):
             raise ValueError("deadline must be a finite monotonic timestamp")
@@ -1389,8 +1425,16 @@ class NativeProbeExecutor:
             if not path.is_file():
                 raise NativeProbeError(f"missing {label} input")
         bios_fd = None
+        owns_bios_fd = False
         try:
-            bios_fd = self._open_verified_bios(expected_rom_sha256)
+            if verified_input_fd is None:
+                bios_fd = self._open_verified_bios(expected_rom_sha256)
+                owns_bios_fd = True
+            else:
+                # Consume the descriptor provenance verified; never re-open the
+                # swappable path. The caller keeps ownership (no close below).
+                bios_fd = self._require_verified_input(
+                    verified_input_fd, expected_rom_sha256)
             bios_path = f"/proc/self/fd/{bios_fd}"
             if not os.path.exists(bios_path):
                 # The fd-passing design is Linux/procfs-specific; refuse rather
@@ -1441,10 +1485,11 @@ class NativeProbeExecutor:
                 raise NativeProbeError(f"probe exited with status {returncode}")
             return text
         finally:
-            if bios_fd is not None:
+            if bios_fd is not None and owns_bios_fd:
                 os.close(bios_fd)
 
-    def run(self, *, expected_rom_sha256=None, deadline=None):
+    def run(self, *, expected_rom_sha256=None, deadline=None,
+            verified_input_fd=None):
         """Run the probe once and return the strictly parsed stream.
 
         ``expected_rom_sha256`` is the permit's ROM digest when called from the
@@ -1453,18 +1498,28 @@ class NativeProbeExecutor:
         make it executable. ``deadline`` is an absolute ``time.monotonic()``
         timestamp: the child wait is clamped to the remaining time and the
         process group is killed and reaped when it expires.
+
+        ``verified_input_fd`` is an already verified, sealed descriptor of the
+        launch input (for example the memfd yielded by
+        :func:`refobs.provenance.verify_launch`). When given, the BIOS path is
+        not opened at all: the descriptor is validated (synthetic registry and
+        permit digest) and passed to the child through
+        ``/proc/self/fd/<fd>``. The descriptor stays owned by the caller.
         """
         return parse_record_stream(
-            self._launch(expected_rom_sha256, deadline),
+            self._launch(expected_rom_sha256, deadline,
+                         verified_input_fd=verified_input_fd),
             max_record_bytes=self.max_record_bytes,
             requested_max_instructions=self.budget,
             requested_allow=self.allow,
         )
 
-    def observe(self, entry, *, expected_rom_sha256=None, deadline=None):
+    def observe(self, entry, *, expected_rom_sha256=None, deadline=None,
+                verified_input_fd=None):
         """Map one bounded run to a :class:`~refobs.contract.Observation`."""
         return self.run(expected_rom_sha256=expected_rom_sha256,
-                        deadline=deadline).to_observation(entry)
+                        deadline=deadline,
+                        verified_input_fd=verified_input_fd).to_observation(entry)
 
 
 def _check_native_entry(state):
@@ -1578,6 +1633,9 @@ class NativeObservationExecutor:
 
     _refobs_executor_kind = NATIVE_EXECUTOR
     _refobs_executor_id = NATIVE_EXECUTOR_ID
+    #: The envelope may hand a sealed provenance descriptor to this executor.
+    #: It is forwarded to the probe launch unchanged and stays caller-owned.
+    accepts_verified_input = True
 
     def __init__(self, probe):
         if not isinstance(probe, NativeProbeExecutor):
@@ -1588,7 +1646,8 @@ class NativeObservationExecutor:
     def probe(self):
         return self._probe
 
-    def __call__(self, machine, charge, state, limits, permit=None, deadline=None):
+    def __call__(self, machine, charge, state, limits, permit=None, deadline=None,
+                 verified_input_fd=None):
         if machine is not None:
             raise Refused(ABORT_MACHINE_UNEXPECTED)
         if not isinstance(state, EntryState):
@@ -1611,9 +1670,12 @@ class NativeObservationExecutor:
         entry_view = _native_entry_view(state)
         # The BIOS is opened and verified once inside the probe launch: its
         # content must be a registered synthetic fixture *and* match the
-        # permit's ROM digest, and the child reads the verified descriptor.
+        # permit's ROM digest, and the child reads the verified descriptor. A
+        # descriptor handed in by the envelope is used instead of opening the
+        # path again, so the bytes provenance verified are the bytes executed.
         run = self._probe.run(expected_rom_sha256=permit.rom_sha256,
-                              deadline=deadline)
+                              deadline=deadline,
+                              verified_input_fd=verified_input_fd)
         run.charge(charge)
         return _normalize_observation(run.to_observation(entry_view), state)
 

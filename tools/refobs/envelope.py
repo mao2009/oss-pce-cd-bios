@@ -15,14 +15,17 @@ execution stays disabled: ``runner.ReferenceRunner`` still refuses with
 ``GENUINE_EXECUTION_DISABLED`` until Issue #173's enablement conditions are met
 and the Owner approves.
 """
+import contextlib
 import os
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
-from . import preflight
+from . import environment, preflight, provenance
 from .contract import EntryState, Observation, Permit, Refused
 from .executors import GENUINE, NATIVE, UNKNOWN, classify_executor, executor_identity
-from .permit import is_sha256
+from .generation_anchor import require_anchor
+from .permit import is_environment_id, is_sha256
 from .hardstop import HardDeadline, HardStopTimeout
 from .mediated import InstructionMeter, MediatedMachine
 from .native_executor import (
@@ -34,6 +37,40 @@ from .sanitize import sanitize
 
 ABORT_TIMEOUT = "EXECUTOR_TIMEOUT"
 ABORT_EXCEPTION = "EXECUTOR_EXCEPTION"
+
+#: Fixed keys a provenance configuration must carry. ``approval`` is the
+#: Owner-signed record the manifest is bound to; ``path`` is opened and sealed
+#: by :func:`refobs.provenance.verify_launch`.
+_PROVENANCE_REQUIRED_KEYS = (
+    "manifest",
+    "path",
+    "registry",
+    "probe_binary_sha256",
+    "pinned_core_sha256",
+    "approval",
+)
+
+
+def _authority_nonce_store(authority):
+    """Resolve the nonce store an authority consumes its approval nonce from.
+
+    The public ``nonce_store`` and the private ``_nonce_store`` must not name
+    two different objects: then no single store is the consumed one, so the
+    identity is refused instead of guessing.
+    """
+    public = _safe_getattr(authority, "nonce_store")
+    private = _safe_getattr(authority, "_nonce_store")
+    if public is not None and private is not None and public is not private:
+        raise Refused("NONCE_STORE_IDENTITY_MISMATCH")
+    return public if public is not None else private
+
+
+def _safe_getattr(value, name):
+    """Read one attribute without letting an untrusted object raise."""
+    try:
+        return getattr(value, name, None)
+    except Exception:
+        return None
 
 
 def _validated_isolation_flags(report):
@@ -117,10 +154,47 @@ class ExecutionEnvelope:
     successful ``authority.verify`` never authorizes execution by itself: the
     permit, its binding and the BRAM isolation pins are still checked, and the
     permit is consumed exactly once.
+
+    The opt-in pre-launch gates are independent of the authority and of each
+    other; each one can only refuse, never substitute for another. They run in
+    this fixed order::
+
+        Owner approval -> challenge -> environment ->
+        permit authorize/consume -> entry preflight -> provenance ->
+        BRAM isolation -> executor
+
+    - ``challenge`` is an object with ``verify(binding)`` (or a callable taking
+      the binding) that proves environment-secret possession for this exact
+      launch binding. It is checked after the Owner authority and before any
+      permit exists; a valid challenge never replaces the approval.
+    - ``environment_provider`` (with an optional ``environment_id`` that must
+      equal the binding's) is assessed by :func:`refobs.environment.assess`
+      and :meth:`~refobs.environment.EnvironmentAssessment.require_controlled`.
+      H4 and H5 must both be ``CONTROLLED``; without real hardware-measurement
+      evidence the assessment stays ``UNCONTROLLED`` and the run is refused.
+    - ``provenance`` is a mapping with ``manifest``, ``path``, ``registry``,
+      ``probe_binary_sha256``, ``pinned_core_sha256`` and the Owner-signed
+      ``approval`` it is bound to. It is verified with
+      :func:`refobs.provenance.verify_launch` after the permit/binding checks
+      and before BRAM isolation or any executor call. On success the sealed
+      input descriptor stays open for the executor (see
+      :attr:`verified_input_fd`) and is closed on every exit path.
+    - ``production`` is a deployment mode, not a capability: when true every
+      required gate must be present -- the authority's signed-approval entry
+      point (``verify_for``), a challenge, an environment provider, provenance,
+      an anchored nonce store that is the authority's own, and BRAM isolation --
+      else the run is refused before anything else. A separately configured
+      ``nonce_store`` is only accepted when it is the very object the authority
+      consumes from; its anchor never vouches for a different store.
+
+    Omitting every optional gate keeps the behavior and refusals exactly as
+    before.
     """
 
     def __init__(self, *, policy, authority, isolation, permit_binding, consume,
-                 clock=time.monotonic, process_isolation=None):
+                 clock=time.monotonic, process_isolation=None,
+                 challenge=None, environment_provider=None, environment_id=None,
+                 provenance=None, production=False, nonce_store=None):
         for name in ("authorize", "check_entry", "check_mmio_write", "charge", "finish"):
             if not callable(getattr(policy, name, None)):
                 raise ValueError("policy must provide %s" % name)
@@ -136,6 +210,23 @@ class ExecutionEnvelope:
             getattr(process_isolation, "run", None)
         ):
             raise ValueError("process_isolation must provide run")
+        if challenge is not None and not (
+            callable(challenge) or callable(_safe_getattr(challenge, "verify"))
+        ):
+            raise ValueError("challenge must be callable or provide verify")
+        if environment_id is not None:
+            if not is_environment_id(environment_id):
+                raise ValueError("environment_id must be an environment token")
+            if environment_provider is None:
+                raise ValueError("environment_id requires environment_provider")
+        if provenance is not None:
+            if not isinstance(provenance, Mapping):
+                raise ValueError("provenance must be a mapping")
+            for key in _PROVENANCE_REQUIRED_KEYS:
+                if key not in provenance:
+                    raise ValueError("provenance must provide %s" % key)
+        if type(production) is not bool:
+            raise ValueError("production must be bool")
         self._policy = policy
         self._authority = authority
         self._isolation = isolation
@@ -143,6 +234,22 @@ class ExecutionEnvelope:
         self._consume = consume
         self._clock = clock
         self._process_isolation = process_isolation
+        self._challenge = challenge
+        self._environment_provider = environment_provider
+        self._environment_id = environment_id
+        self._provenance = provenance
+        self._production = production
+        self._nonce_store = nonce_store
+        self._verified_input_fd = None
+
+    @property
+    def verified_input_fd(self):
+        """The sealed provenance descriptor while an executor runs, else ``None``.
+
+        It is only meaningful during :meth:`run` (one attempt at a time) and is
+        cleared before the descriptor is closed.
+        """
+        return self._verified_input_fd
 
     def _require_isolation(self, isolation):
         begin = getattr(isolation, "begin", None)
@@ -150,6 +257,149 @@ class ExecutionEnvelope:
         if not callable(begin) or not callable(verify_after):
             raise Refused("BRAM_ISOLATION_MISSING")
         return begin
+
+    def _require_production_gates(self, isolation):
+        """Refuse a production deployment that is missing a required gate.
+
+        A deployment mode, never a capability: it can only refuse and it runs
+        before anything else. The gates are checked in this fixed order, so the
+        first missing one is the reported refusal::
+
+            authority.verify_for -> challenge -> environment provider ->
+            provenance -> nonce store (identity + anchor) -> BRAM isolation
+
+        The default development configuration (``production=False``) is not
+        affected: every gate stays optional there.
+        """
+        if not self._production:
+            return
+        if not callable(_safe_getattr(self._authority, "verify_for")):
+            raise Refused("APPROVAL_REQUIRED")
+        if self._challenge is None:
+            raise Refused("CHALLENGE_REQUIRED")
+        if self._environment_provider is None:
+            raise Refused("ENVIRONMENT_PROVIDER_UNAVAILABLE")
+        if self._provenance is None:
+            raise Refused("PROVENANCE_REQUIRED")
+        self._require_production_anchor()
+        self._require_isolation(isolation)
+
+    def _require_production_anchor(self):
+        """Refuse a production configuration whose consumed store has no anchor.
+
+        This is a configuration precondition, never a capability: it runs
+        before any gate and can only refuse. The inspected store is the one the
+        authority consumes the Owner-approval nonce from, never a separately
+        configured object: an anchor on a different store says nothing about
+        the nonce that will actually be spent (``NONCE_STORE_IDENTITY_MISMATCH``).
+        When the authority exposes no store, production refuses instead of
+        trusting the configured one. The anchor lives outside the nonce
+        database, so the store's ``anchor`` (or its private backing attribute)
+        is checked with :func:`refobs.generation_anchor.require_anchor`.
+        """
+        if not self._production:
+            return
+        store = _authority_nonce_store(self._authority)
+        if store is None:
+            if self._nonce_store is not None:
+                raise Refused("NONCE_STORE_IDENTITY_MISMATCH")
+            raise Refused("NONCE_STORE_ANCHOR_REQUIRED")
+        if self._nonce_store is not None and self._nonce_store is not store:
+            raise Refused("NONCE_STORE_IDENTITY_MISMATCH")
+        anchor = _safe_getattr(store, "anchor")
+        if anchor is None:
+            anchor = _safe_getattr(store, "_anchor")
+        try:
+            require_anchor(anchor)
+        except Refused:
+            raise
+        except Exception:
+            raise Refused("NONCE_STORE_ANCHOR_UNAVAILABLE") from None
+
+    def _verify_challenge(self, binding):
+        """Check the environment challenge independently of the authority.
+
+        The gate is either an object with ``verify(binding)`` or a callable
+        taking the binding. It must return exactly ``True``; a refusal code it
+        raises is kept. A success only proves secret possession and never
+        substitutes for the Owner approval.
+        """
+        if self._challenge is None:
+            return
+        gate = self._challenge
+        try:
+            verify = _safe_getattr(gate, "verify")
+            if callable(verify):
+                result = verify(binding)
+            elif callable(gate):
+                result = gate(binding)
+            else:
+                raise Refused("CHALLENGE_INVALID")
+        except Refused:
+            raise
+        except Exception:
+            raise Refused("CHALLENGE_INVALID") from None
+        if result is not True:
+            raise Refused("CHALLENGE_REFUSED")
+
+    def _require_environment(self, binding):
+        """Assess H4/H5 for this run's environment and require both controlled.
+
+        The assessment can only be as strong as the evidence kind: without a
+        hardware measurement it stays ``UNCONTROLLED`` and is refused. A
+        configured environment id must be the binding's, or another environment
+        would be assessed.
+        """
+        if self._environment_provider is None:
+            return
+        bound_id = _safe_getattr(binding, "environment_id")
+        environment_id = self._environment_id
+        if environment_id is None:
+            environment_id = bound_id
+        elif environment_id != bound_id:
+            raise Refused("ENVIRONMENT_BINDING_MISMATCH")
+        assessment = environment.assess(
+            environment_id=environment_id,
+            provider=self._environment_provider,
+        )
+        assessment.require_controlled()
+
+    @contextlib.contextmanager
+    def _verified_launch_input(self, binding, permit, executor):
+        """Yield the sealed provenance descriptor (or ``None`` when unconfigured).
+
+        Every refusal happens before the descriptor exists, and therefore
+        before BRAM isolation or any executor call. The descriptor stays open
+        until the caller's context exits and is closed there on every path.
+        """
+        if self._provenance is None:
+            yield None
+            return
+        config = self._provenance
+        try:
+            manifest = config["manifest"]
+            path = config["path"]
+            registry = config["registry"]
+            probe_sha256 = config["probe_binary_sha256"]
+            core_sha256 = config["pinned_core_sha256"]
+            approval = config["approval"]
+        except Exception:
+            raise Refused("PROVENANCE_MANIFEST_INVALID") from None
+        executor_id = executor_identity(executor)
+        if executor_id is None:
+            raise Refused("EXECUTOR_IDENTITY_MISSING")
+        with provenance.verify_launch(
+            manifest,
+            path,
+            permit=permit,
+            approval=approval,
+            binding=binding,
+            probe_binary_sha256=probe_sha256,
+            pinned_core_sha256=core_sha256,
+            executor_id=executor_id,
+            registry=registry,
+        ) as descriptor:
+            yield descriptor
 
     def _check_observation(self, observation, permit, machine, meter):
         """Post-run cross-checks between the report, the machine and the budget."""
@@ -215,11 +465,19 @@ class ExecutionEnvelope:
         meter = None
         deadline = None
         isolation_started = False
+        provenance_stack = None
+        # The sealed provenance descriptor is only exposed while the executor
+        # runs; a stale value from an earlier attempt must never be readable.
+        self._verified_input_fd = None
         # Pin the guard once: the save-data answer, the permit cross-check, the
         # begin/verify pair and the process-isolation handoff all see the same
         # object even if an attribute is swapped concurrently.
         isolation = self._isolation
         try:
+            # 0. Production configuration: every required gate must be present
+            # (in the fixed order documented on ``_require_production_gates``),
+            # so a missing one is refused before anything runs.
+            self._require_production_gates(isolation)
             # 1. The authority is the only approval source, and it decides first.
             # When it supports the structural entry point, it receives the real
             # run values -- the same ``limits`` used below, the derived save-data
@@ -238,7 +496,13 @@ class ExecutionEnvelope:
                 )
             else:
                 self._authority.verify(binding)
-            # 2. Authorize from the binding values (the policy never self-issues).
+            # 2. The challenge is verified independently of the authority, for
+            # this same binding. It never substitutes for the approval.
+            self._verify_challenge(binding)
+            # 3. Environment integrity for H4 and H5. Without real evidence
+            # the assessment stays UNCONTROLLED and is refused here.
+            self._require_environment(binding)
+            # 4. Authorize from the binding values (the policy never self-issues).
             permit = self._policy.authorize(
                 slot=binding.slot,
                 entry=binding.entry,
@@ -249,9 +513,9 @@ class ExecutionEnvelope:
             )
             if not isinstance(permit, Permit):
                 raise Refused("PERMIT_MALFORMED")
-            # 3. One permit, one binding, one isolation pin set.
+            # 5. One permit, one binding, one isolation pin set.
             self._permit_binding.check(permit, binding, isolation)
-            # 4. Consume exactly once, re-verifying every binding keyword.
+            # 6. Consume exactly once, re-verifying every binding keyword.
             self._consume(
                 permit,
                 slot=binding.slot,
@@ -262,8 +526,15 @@ class ExecutionEnvelope:
                 environment_id=binding.environment_id,
                 limits=limits,
             )
-            # 5. Entry preflight, then 6. the disposable BRAM copy.
+            # 7. Entry preflight, then 8. the provenance-verified launch input.
             self._policy.check_entry(state)
+            if self._provenance is not None:
+                # The sealed descriptor remains open across the executor and
+                # is closed in the ``finally`` below on every exit path.
+                provenance_stack = contextlib.ExitStack()
+                self._verified_input_fd = provenance_stack.enter_context(
+                    self._verified_launch_input(binding, permit, executor)
+                )
             # The executor kind is classified once: an unmarked executor is
             # refused (never treated as synthetic) and a genuine-marked one is
             # refused before it can ever be called.
@@ -282,6 +553,13 @@ class ExecutionEnvelope:
                 if not isinstance(executor, NativeObservationExecutor):
                     raise Refused("EXECUTOR_UNMARKED")
                 require_native_executor_identity(executor)
+                # The sealed provenance descriptor (if any) must be consumed by
+                # the native launch: holding it while the probe re-opens its
+                # BIOS path would verify one file and execute another.
+                verified_input_fd = self._verified_input_fd
+                if verified_input_fd is not None and not getattr(
+                        executor, "accepts_verified_input", False):
+                    raise Refused("PROVENANCE_NATIVE_INPUT_UNSUPPORTED")
                 begin = self._require_isolation(isolation)
                 begin()
                 isolation_started = True
@@ -292,10 +570,14 @@ class ExecutionEnvelope:
                 with deadline:
                     # ``charge`` is the policy budget, not the Python meter:
                     # the native executor charges exactly one per executed
-                    # instruction before accepting its record.
+                    # instruction before accepting its record. The verified
+                    # descriptor stays owned by the envelope; the executor
+                    # only passes it to the child.
+                    launch = dict(permit=permit, deadline=probe_deadline)
+                    if verified_input_fd is not None:
+                        launch["verified_input_fd"] = verified_input_fd
                     observation = executor(
-                        None, self._policy.charge, state, limits, permit=permit,
-                        deadline=probe_deadline,
+                        None, self._policy.charge, state, limits, **launch
                     )
                 if deadline.exceeded or time.monotonic() > probe_deadline:
                     # A result observed after the approved time is a timeout,
@@ -385,6 +667,18 @@ class ExecutionEnvelope:
                 abort = bram_abort
             elif deadline is not None and deadline.exceeded:
                 abort = ABORT_TIMEOUT
+            # The verified launch descriptor is closed on every exit path,
+            # after the BRAM re-check. A close failure never erases an earlier
+            # abort and never turns an aborted run into a success.
+            if provenance_stack is not None:
+                try:
+                    provenance_stack.close()
+                except Refused as exc:
+                    abort = abort or exc.code
+                except Exception:
+                    abort = abort or ABORT_EXCEPTION
+                finally:
+                    self._verified_input_fd = None
 
         if isinstance(observation, Observation) and observation.abort is not None:
             abort = abort or observation.abort
@@ -397,8 +691,10 @@ class ExecutionEnvelope:
                 abort=abort,
                 returned=returned,
                 return_proven=return_proven,
+                # No success kind survives an abort, matching the sanitizer.
+                return_kind=None if abort is not None else finished.return_kind,
             )
 
-        # 11. Only fixed keys, counts and allowlisted codes leave the envelope.
+        # 12. Only fixed keys, counts and allowlisted codes leave the envelope.
         report = sanitize(finished, abort=abort)
         return EnvelopeOutcome(abort=report["abort"], report=report)

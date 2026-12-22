@@ -10,6 +10,7 @@ REPORT_KEYS = (
     "abort",
     "returned",
     "return_proven",
+    "return_kind",
     "exit_recorded",
     "instructions",
     "mmio_writes",
@@ -66,6 +67,42 @@ ABORT_CODES = frozenset({
     "APPROVAL_ENVIRONMENT_MISMATCH",
     "NONCE_STORE_BUSY",
     "NONCE_STORE_CLOCK_ROLLBACK",
+    # nonce-store generation anchor (production configuration)
+    "NONCE_STORE_ANCHOR_REQUIRED",
+    "NONCE_STORE_ANCHOR_INVALID",
+    "NONCE_STORE_ANCHOR_UNAVAILABLE",
+    "NONCE_STORE_IDENTITY_MISMATCH",
+    # environment challenge / environment integrity
+    "CHALLENGE_REFUSED",
+    "CHALLENGE_INVALID",
+    "CHALLENGE_REQUIRED",
+    "CHALLENGE_TTL_INVALID",
+    "CHALLENGE_RESPONSE_INVALID",
+    "CHALLENGE_SECRET_UNAVAILABLE",
+    "CHALLENGE_REPLAYED",
+    "CHALLENGE_ENVIRONMENT_MISMATCH",
+    "CHALLENGE_NOT_YET_VALID",
+    "CHALLENGE_EXPIRED",
+    "CHALLENGE_ISSUER_INVALID",
+    "CHALLENGE_ISSUER_FULL",
+    "CHALLENGE_ISSUER_STORE_ERROR",
+    "CHALLENGE_ISSUER_CONFLICT",
+    "CHALLENGE_ISSUER_ENVIRONMENT_MISMATCH",
+    "CHALLENGE_ISSUER_MISMATCH",
+    "CHALLENGE_ISSUER_UNKNOWN",
+    "CHALLENGE_ISSUER_CONSUMED",
+    "CHALLENGE_BINDING_INVALID",
+    "CHALLENGE_BINDING_UNBOUND",
+    "CHALLENGE_BINDING_MISMATCH",
+    "ENVIRONMENT_ID_INVALID",
+    "ENVIRONMENT_EVIDENCE_INVALID",
+    "ENVIRONMENT_EVIDENCE_FOREIGN",
+    "ENVIRONMENT_PROVIDER_UNAVAILABLE",
+    "ENVIRONMENT_H4_PARTIAL",
+    "ENVIRONMENT_H4_UNCONTROLLED",
+    "ENVIRONMENT_H5_PARTIAL",
+    "ENVIRONMENT_H5_UNCONTROLLED",
+    "ENVIRONMENT_BINDING_MISMATCH",
     # entry preflight
     "ENTRY_SLOT_MISMATCH",
     "ENTRY_POINT_MISMATCH",
@@ -167,6 +204,8 @@ ABORT_CODES = frozenset({
     "FINISH_EXCEPTION",
     # provenance / verified launch input
     "PROVENANCE_MANIFEST_INVALID",
+    "PROVENANCE_REQUIRED",
+    "PROVENANCE_NATIVE_INPUT_UNSUPPORTED",
     "PROVENANCE_LIMITS_MISMATCH",
     "PROVENANCE_ROM_MISMATCH",
     "PROVENANCE_EXECUTOR_MISMATCH",
@@ -208,6 +247,30 @@ def _length(value):
         return 0
 
 
+def _return_kind(observation, abort):
+    """The proven return instruction kind, or ``UNKNOWN``.
+
+    A kind is only meaningful for an un-aborted observation that actually
+    proved its return with a recorded exit. Any abort clears it exactly like
+    ``returned``/``return_proven``: no success kind survives a refusal.
+    """
+    if abort is not None:
+        return "UNKNOWN"
+    if observation.abort is not None:
+        return "UNKNOWN"
+    if observation.returned is not True or observation.return_proven is not True:
+        return "UNKNOWN"
+    if observation.exit is None:
+        return "UNKNOWN"
+    try:
+        kind = observation.return_kind
+        if kind == "RTS" or kind == "RTI":
+            return kind
+    except Exception:
+        return "UNKNOWN"
+    return "UNKNOWN"
+
+
 def sanitize(observation, *, abort=None):
     """Return the fixed-key report for ``observation`` (possibly None).
 
@@ -220,6 +283,7 @@ def sanitize(observation, *, abort=None):
             "abort": code or "OBSERVATION_MISSING",
             "returned": False,
             "return_proven": False,
+            "return_kind": "UNKNOWN",
             "exit_recorded": False,
             "instructions": 0,
             "mmio_writes": 0,
@@ -230,6 +294,7 @@ def sanitize(observation, *, abort=None):
         "abort": code,
         "returned": observation.returned is True,
         "return_proven": observation.return_proven is True,
+        "return_kind": _return_kind(observation, code),
         "exit_recorded": observation.exit is not None,
         "instructions": _instruction_count(observation.instructions),
         "mmio_writes": _length(observation.mmio_writes),
