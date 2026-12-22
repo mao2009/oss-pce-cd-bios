@@ -152,7 +152,14 @@ class NativeBramGuard:
         self._expected_original = expected_original
         self._handoff = NativeBramHandoff(
             path=working, identity=identity, sha256=expected_image)
-        self._check_working_identity()
+        try:
+            self._check_working_identity()
+        except BaseException:
+            # The handoff must not stay published: _release() refuses to close
+            # the pinned descriptor while it is set, so a refused arm would
+            # leak it. Clearing it lets the arm() handler release once.
+            self._handoff = None
+            raise
         return self._handoff
 
     def finish(self):

@@ -288,6 +288,19 @@ class NativeBramGuardTests(unittest.TestCase):
             wrapped.handoff
         self.assertEqual(caught.exception.code, native_bram.BRAM_IMAGE_REPLACED)
 
+    def test_refused_arm_releases_the_pinned_descriptor(self):
+        # A failure after the handoff is built must still release the wrapped
+        # pinned descriptor: the arm() contract says so, and a leaked fd would
+        # keep the image pinned open after the refusal.
+        guard = self.begun()
+        replacement = self.tmp / "replacement.bram"
+        replacement.write_bytes(IMAGE)
+        os.replace(replacement, self.working)  # same bytes, different inode
+        with self.assertRaises(Refused) as caught:
+            native_bram.NativeBramGuard(guard).arm()
+        self.assertEqual(caught.exception.code, native_bram.BRAM_IMAGE_REPLACED)
+        self.assertIsNone(guard._pinned_fd)
+
     # -- the isolation.py accessor -----------------------------------------
 
     def test_is_disposable_copy_accessor_does_not_weaken_the_pin(self):
