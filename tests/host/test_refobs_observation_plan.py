@@ -444,6 +444,9 @@ class ReturnEvidenceTests(unittest.TestCase):
             "proven claim without exit": {
                 "returned": True, "return_proven": True, "exit": None,
             },
+            "proven claim with a malformed exit record": {
+                "returned": True, "return_proven": True, "exit": object(),
+            },
             "proven claim without correlation": {
                 "returned": False, "return_proven": True,
             },

@@ -382,7 +382,9 @@ def return_evidence(observation):
         return RETURN_UNKNOWN
     if observation.abort is not None:
         return RETURN_UNKNOWN
-    if observation.exit is None:
+    if not isinstance(observation.exit, EntryState):
+        # A malformed exit record is not termination evidence: only a real
+        # EntryState can prove a return, so a non-EntryState value stays UNKNOWN.
         return RETURN_UNKNOWN
     if observation.returned is not True:
         return RETURN_UNKNOWN
