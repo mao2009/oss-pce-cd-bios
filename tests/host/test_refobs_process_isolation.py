@@ -1440,6 +1440,81 @@ class ProcessIsolationTests(unittest.TestCase):
         kill.assert_not_called()
         killpg.assert_not_called()
 
+    def test_an_esrch_from_the_stop_ends_the_teardown(self):
+        # R-01: ESRCH on SIGSTOP confirms the PID is gone; nothing may be
+        # sent to it afterwards (no freeze probe, no group probe, no kill).
+        with mock.patch.object(pi, "_leader_state", return_value="running"), \
+                mock.patch.object(pi.os, "kill",
+                                  side_effect=ProcessLookupError) as kill, \
+                mock.patch.object(pi, "_leader_frozen") as frozen, \
+                mock.patch.object(pi.os, "getpgid") as getpgid, \
+                mock.patch.object(pi.os, "killpg") as killpg, \
+                mock.patch.object(pi, "_reap_bounded", return_value=None):
+            self.assertEqual(pi._stop_group_and_reap(4242), (None, False))
+        self.assertEqual(
+            [call.args[1] for call in kill.call_args_list], [signal.SIGSTOP]
+        )
+        frozen.assert_not_called()
+        getpgid.assert_not_called()
+        killpg.assert_not_called()
+
+    def test_an_esrch_from_the_group_probe_sends_no_leader_kill(self):
+        # R-01: getpgid answering ESRCH means the leader disappeared; the
+        # direct SIGKILL must not follow the confirmed answer.
+        with mock.patch.object(pi, "_leader_state", return_value="running"), \
+                mock.patch.object(pi, "_leader_frozen", return_value="frozen"), \
+                mock.patch.object(pi.os, "kill") as kill, \
+                mock.patch.object(pi.os, "getpgid",
+                                  side_effect=ProcessLookupError), \
+                mock.patch.object(pi, "_reap_bounded", return_value=None):
+            self.assertEqual(pi._stop_group_and_reap(4242), (None, True))
+        self.assertEqual(
+            [call.args[1] for call in kill.call_args_list], [signal.SIGSTOP]
+        )
+
+    def test_an_esrch_from_the_group_kill_sends_no_leader_kill(self):
+        # R-01: killpg answering ESRCH confirms the group (and therefore its
+        # unreaped leader) is gone; the direct SIGKILL must not follow.
+        with mock.patch.object(pi, "_leader_state", return_value="running"), \
+                mock.patch.object(pi, "_leader_frozen", return_value="frozen"), \
+                mock.patch.object(pi.os, "kill") as kill, \
+                mock.patch.object(pi.os, "getpgid", return_value=4242), \
+                mock.patch.object(pi.os, "killpg",
+                                  side_effect=ProcessLookupError), \
+                mock.patch.object(pi, "_reap_bounded", return_value=None):
+            self.assertEqual(pi._stop_group_and_reap(4242), (None, True))
+        self.assertEqual(
+            [call.args[1] for call in kill.call_args_list], [signal.SIGSTOP]
+        )
+
+    def test_an_unreadable_group_reproves_ownership_before_the_leader_kill(self):
+        # R-01: when getpgid cannot answer, ownership is queried again before
+        # the direct kill; a lost/unknown answer sends nothing.
+        with mock.patch.object(
+                    pi, "_leader_state", side_effect=["running", "lost"]), \
+                mock.patch.object(pi, "_leader_frozen", return_value="frozen"), \
+                mock.patch.object(pi.os, "kill") as kill, \
+                mock.patch.object(pi.os, "getpgid", side_effect=OSError("probe")), \
+                mock.patch.object(pi, "_reap_bounded", return_value=None):
+            self.assertEqual(pi._stop_group_and_reap(4242), (None, True))
+        self.assertEqual(
+            [call.args[1] for call in kill.call_args_list], [signal.SIGSTOP]
+        )
+
+    def test_an_already_done_leader_is_not_stopped_again(self):
+        # R-01: a stopped/exited leader cannot run, so SIGSTOP is redundant;
+        # the group is still cleaned up for same-group survivors.
+        with mock.patch.object(pi, "_leader_state", return_value="done"), \
+                mock.patch.object(pi.os, "kill") as kill, \
+                mock.patch.object(pi.os, "getpgid", return_value=4242), \
+                mock.patch.object(pi.os, "killpg") as killpg, \
+                mock.patch.object(pi, "_reap_bounded", return_value=0):
+            self.assertEqual(pi._stop_group_and_reap(4242), (0, True))
+        self.assertEqual(
+            [call.args[1] for call in kill.call_args_list], [signal.SIGKILL]
+        )
+        killpg.assert_called_once_with(4242, signal.SIGKILL)
+
     # -- mediated enforcement on the formal call path (R-01/R-02/R-03) -----
 
     def test_isolation_path_refuses_an_unmarked_executor(self):
