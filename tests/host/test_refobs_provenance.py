@@ -12,11 +12,17 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from unittest import mock
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX platforms
+    fcntl = None
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 
-from refobs import provenance  # noqa: E402
+from refobs import provenance, sanitize  # noqa: E402
 from refobs.approval import ApprovalRecord  # noqa: E402
 from refobs.authority import ExecutionBinding  # noqa: E402
 from refobs.contract import Limits, Permit, Refused  # noqa: E402
@@ -34,6 +40,26 @@ EXECUTOR = "native-probe:geargrafx"
 OTHER_EXECUTOR = "host-model:synthetic"
 ENVIRONMENT = "local-linux-x86_64"
 OTHER_ENVIRONMENT = "other-environment"
+
+
+def memfd_sealing_supported():
+    """Whether this host can actually seal a memfd (sandboxes may block it)."""
+    if fcntl is None or not hasattr(fcntl, "F_ADD_SEALS") or not hasattr(os, "memfd_create"):
+        return False
+    try:
+        descriptor = os.memfd_create("refobs-seal-probe")
+    except OSError:
+        return False
+    try:
+        fcntl.fcntl(descriptor, fcntl.F_ADD_SEALS, fcntl.F_SEAL_SEAL)
+    except OSError:
+        return False
+    finally:
+        os.close(descriptor)
+    return True
+
+
+SEALING_SUPPORTED = memfd_sealing_supported()
 
 
 def manifest(**overrides):
@@ -336,6 +362,166 @@ class TargetRegistryTests(unittest.TestCase):
         with self.assertRaises(Refused) as caught:
             provenance.check_target_registered("not-a-digest", frozenset())
         self.assertEqual(caught.exception.code, "PROVENANCE_MANIFEST_INVALID")
+
+
+class VerifyLaunchTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.directory = Path(self._tmp.name)
+        self.path = self.directory / "probe.bin"
+        self.data = b"synthetic launch input bytes"
+        self.path.write_bytes(self.data)
+        self.probe_sha256 = hashlib.sha256(self.data).hexdigest()
+        self.manifest = manifest(probe_binary_sha256=self.probe_sha256)
+        self.registry = {self.probe_sha256: "reviewed"}
+
+    def launch(self, *, path=None, **overrides):
+        values = dict(
+            manifest=self.manifest,
+            permit=permit_obj(),
+            approval=approval_obj(),
+            binding=binding_obj(),
+            probe_binary_sha256=self.probe_sha256,
+            pinned_core_sha256=CORE,
+            executor_id=EXECUTOR,
+            registry=self.registry,
+        )
+        values.update(overrides)
+        return provenance.verify_launch(
+            values.pop("manifest"),
+            self.path if path is None else path,
+            **values,
+        )
+
+    def assert_refused(self, code, *, path=None, **overrides):
+        entered = False
+        with self.assertRaises(Refused) as caught:
+            with self.launch(path=path, **overrides):
+                entered = True
+        self.assertEqual(caught.exception.code, code)
+        self.assertFalse(entered)
+
+    @unittest.skipUnless(SEALING_SUPPORTED, "memfd sealing is unavailable")
+    def test_registered_input_is_accepted(self):
+        with self.launch() as descriptor:
+            self.assertEqual(
+                os.pread(descriptor, len(self.data) + 1, 0), self.data)
+
+    def test_unregistered_target_is_refused_before_the_input_is_opened(self):
+        # The input path does not exist: reaching the open would be
+        # PROVENANCE_INPUT_UNREADABLE, so the registry refusal proves order.
+        self.assert_refused(
+            "PROVENANCE_TARGET_UNREGISTERED",
+            registry=frozenset(),
+            path=self.directory / "absent.bin",
+        )
+
+    def test_manifest_probe_mismatch_is_refused(self):
+        self.assert_refused(
+            "PROVENANCE_PROBE_MISMATCH", probe_binary_sha256=OTHER_PROBE)
+
+    def test_input_digest_mismatch_is_refused(self):
+        self.path.write_bytes(b"substituted launch bytes")
+        self.assert_refused("PROVENANCE_INPUT_MISMATCH")
+
+    @unittest.skipUnless(SEALING_SUPPORTED, "memfd sealing is unavailable")
+    def test_path_swap_cannot_substitute_the_yielded_input(self):
+        replacement = b"different bytes written over the path"
+        with self.launch() as descriptor:
+            other = self.directory / "other.bin"
+            other.write_bytes(replacement)
+            os.replace(other, self.path)
+            self.assertEqual(self.path.read_bytes(), replacement)
+            self.assertEqual(
+                os.pread(descriptor, len(replacement) + 1, 0), self.data)
+
+    def test_symlink_is_refused(self):
+        link = self.directory / "link.bin"
+        os.symlink(self.path, link)
+        self.assert_refused("PROVENANCE_INPUT_NOT_REGULAR", path=link)
+
+    @unittest.skipUnless(SEALING_SUPPORTED, "memfd sealing is unavailable")
+    def test_write_through_the_yielded_descriptor_is_refused(self):
+        with self.launch() as descriptor:
+            with self.assertRaises(OSError):
+                os.write(descriptor, b"x")
+            with self.assertRaises(OSError):
+                os.ftruncate(descriptor, 0)
+            self.assertEqual(
+                os.pread(descriptor, len(self.data) + 1, 0), self.data)
+
+    @unittest.skipUnless(SEALING_SUPPORTED, "memfd sealing is unavailable")
+    def test_yielded_descriptor_carries_the_required_seals(self):
+        with self.launch() as descriptor:
+            present = fcntl.fcntl(descriptor, fcntl.F_GET_SEALS)
+            self.assertEqual(
+                present & provenance.REQUIRED_MEMFD_SEALS,
+                provenance.REQUIRED_MEMFD_SEALS,
+            )
+
+    def test_unavailable_sealing_fails_closed(self):
+        with mock.patch.object(provenance, "_F_ADD_SEALS", None):
+            self.assert_refused("PROVENANCE_SEAL_UNAVAILABLE")
+
+    def test_seal_order_is_write_seals_then_seal_seal(self):
+        calls = []
+
+        class RecordingFcntl:
+            def fcntl(self, descriptor, command, argument=None):
+                calls.append((command, argument))
+                if command == provenance._F_GET_SEALS:
+                    return provenance.REQUIRED_MEMFD_SEALS
+                return 0
+
+        with mock.patch.object(provenance, "fcntl", RecordingFcntl()):
+            provenance._seal_memfd(0)
+        self.assertEqual(calls, [
+            (provenance._F_ADD_SEALS, provenance._WRITE_SEALS),
+            (provenance._F_ADD_SEALS, provenance._F_SEAL_SEAL),
+            (provenance._F_GET_SEALS, None),
+        ])
+
+    @unittest.skipUnless(fcntl is not None, "fcntl is not available")
+    def test_failed_sealing_fails_closed(self):
+        with mock.patch.object(provenance, "_F_ADD_SEALS", -1):
+            self.assert_refused("PROVENANCE_SEAL_UNAVAILABLE")
+
+    def test_host_without_sealing_refuses_the_launch(self):
+        if SEALING_SUPPORTED:
+            self.skipTest("this host supports memfd sealing")
+        self.assert_refused("PROVENANCE_SEAL_UNAVAILABLE")
+
+
+class SanitizeProvenanceCodesTests(unittest.TestCase):
+    CODES = (
+        "PROVENANCE_MANIFEST_INVALID",
+        "PROVENANCE_LIMITS_MISMATCH",
+        "PROVENANCE_ROM_MISMATCH",
+        "PROVENANCE_EXECUTOR_MISMATCH",
+        "PROVENANCE_ENVIRONMENT_MISMATCH",
+        "PROVENANCE_PROBE_MISMATCH",
+        "PROVENANCE_CORE_MISMATCH",
+        "PROVENANCE_INPUT_NOT_REGULAR",
+        "PROVENANCE_INPUT_UNREADABLE",
+        "PROVENANCE_INPUT_TOO_LARGE",
+        "PROVENANCE_INPUT_MISMATCH",
+        "PROVENANCE_MEMFD_UNAVAILABLE",
+        "PROVENANCE_SEAL_UNAVAILABLE",
+        "PROVENANCE_REGISTRY_INVALID",
+        "PROVENANCE_TARGET_UNREGISTERED",
+    )
+
+    def test_provenance_codes_are_kept(self):
+        for code in self.CODES:
+            with self.subTest(code=code):
+                self.assertIn(code, sanitize.ABORT_CODES)
+                self.assertEqual(sanitize.sanitize_code(code), code)
+
+    def test_unknown_code_still_collapses_to_abort(self):
+        for code in ("PROVENANCE_NOT_A_REAL_CODE", "arbitrary", ""):
+            with self.subTest(code=code):
+                self.assertEqual(sanitize.sanitize_code(code), "ABORT")
 
 
 if __name__ == "__main__":
