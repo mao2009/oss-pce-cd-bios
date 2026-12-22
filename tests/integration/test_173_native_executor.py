@@ -103,9 +103,10 @@ class NativeExecutorRealCore(unittest.TestCase):
         self.assertEqual(run.return_proof_kind, ne.RETURN_PROOF_RTI)
         observation = run.to_observation(entry_state(run.start))
         self.assertTrue(observation.return_proven)
-        # The IRQ takes with I clear and RTI restores that unmasked state, so
-        # the observation boundary (recheck_native_observation) refuses this
-        # exit with IRQ_UNMASKED_AFTER_RUN even though the return is proven.
+        # The IRQ takes with I clear and RTI restores that unmasked state. This
+        # test covers the probe/proof side only: the observation boundary
+        # (recheck_native_observation) would refuse this exit with
+        # IRQ_UNMASKED_AFTER_RUN, which the envelope test path covers.
         self.assertFalse(observation.exit.p & 0x04)
 
     def test_over_budget(self):
