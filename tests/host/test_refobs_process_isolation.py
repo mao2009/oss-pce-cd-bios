@@ -572,6 +572,48 @@ class ProcessIsolationTests(unittest.TestCase):
         self.assertTrue(outcome.returned)
         self.assert_group_gone(outcome)
 
+    def test_the_child_inherits_no_bram_or_unrelated_descriptor(self):
+        # The working image crosses the boundary as a path, so the child needs
+        # no BRAM descriptor: the parent's pinned descriptor is closed with
+        # every other inherited descriptor. Direct child-side evidence, not a
+        # parent-side list (the executor runs in the forked child).
+        original, working, digest = self.bram_pair()
+        pinned = {}
+
+        class RecordingGuard(BramIsolation):
+            def begin(inner):
+                super().begin()
+                pinned["fd"] = inner._pinned_fd
+
+        guard = RecordingGuard(
+            original,
+            working,
+            expected_original_sha256=digest,
+            expected_image_sha256=digest,
+        )
+        handle = open(self.tmp / "parent-only.bin", "wb")
+        self.addCleanup(handle.close)
+        inherited_fd = handle.fileno()
+
+        def executor(context, state, limits):
+            seen = []
+            for name, fd in (("bram", pinned["fd"]), ("parent", inherited_fd)):
+                try:
+                    os.fstat(fd)
+                except OSError:
+                    seen.append(name + ":closed")
+                else:
+                    seen.append(name + ":open")
+            self.info.write_text(",".join(seen))
+            return returned_observation(state)
+
+        outcome = self.run_isolated(
+            executor, isolation=guard, working_path=working
+        )
+        self.assertIsNone(outcome.abort)
+        self.assertEqual(self.info.read_text(), "bram:closed,parent:closed")
+        self.assert_group_gone(outcome)
+
     def test_unavailable_environment_refuses_without_running_the_executor(self):
         marker = self.tmp / "executor-ran"
 
@@ -985,6 +1027,44 @@ class ProcessIsolationTests(unittest.TestCase):
         self.assertEqual(outcome.abort, pi.ABORT_BRAM_MALFORMED)
         self.assertIsNone(real._pinned_fd)
 
+    def test_a_timed_out_group_is_stopped_and_confirmed_gone(self):
+        # The timeout path must stop the group before reaping the leader: a
+        # same-group survivor forked by the executor has to die too, and the
+        # group must be confirmed absent.
+        survivor_pid = self.tmp / "survivor.pid"
+
+        def executor(context, state, limits):
+            pid = os.fork()
+            if pid == 0:  # pragma: no cover - survivor
+                try:
+                    with open(survivor_pid, "w") as handle:
+                        handle.write(str(os.getpid()))
+                    os.closerange(3, os.sysconf("SC_OPEN_MAX"))
+                    time.sleep(30)
+                finally:
+                    os._exit(0)
+            end = time.monotonic() + 5
+            while not survivor_pid.exists() and time.monotonic() < end:
+                time.sleep(0.001)
+            busy_forever()
+
+        survivor = None
+        try:
+            outcome = self.run_isolated(executor, limits=Limits(max_seconds=SHORT))
+            self.assertEqual(outcome.abort, pi.ABORT_DEADLINE)
+            self.assert_group_gone(outcome)
+            survivor = int(survivor_pid.read_text())
+            with self.assertRaises(ProcessLookupError):
+                os.kill(survivor, 0)
+        finally:
+            if survivor is None and survivor_pid.exists():
+                survivor = int(survivor_pid.read_text())
+            if survivor is not None:
+                try:
+                    os.kill(survivor, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
     def test_a_same_group_survivor_is_stopped_before_the_result_is_accepted(self):
         # CR-01: the executor spawns a child in the same process group that
         # closes its copy of the result pipe and stays alive. The leader then
@@ -1339,6 +1419,18 @@ class ProcessIsolationTests(unittest.TestCase):
         self.assertFalse(marker.exists())
         self.assertIsNone(outcome.process_group)
 
+    def test_a_lost_child_is_never_signalled_during_teardown(self):
+        # ECHILD means the PID may already be reused: the teardown may query
+        # the group but must never send a signal to the numeric PID.
+        with mock.patch.object(pi, "_child_state", return_value="running"), \
+                mock.patch.object(pi, "_leader_state", return_value="lost"), \
+                mock.patch.object(pi.os, "kill") as kill, \
+                mock.patch.object(pi.os, "killpg") as killpg, \
+                mock.patch.object(pi, "_await_group_gone", return_value=True):
+            self.assertFalse(pi._teardown_after_fork(4242))
+        kill.assert_not_called()
+        killpg.assert_not_called()
+
     def test_teardown_of_a_gone_child_signals_nothing(self):
         with mock.patch.object(pi, "_child_state", return_value="gone"), \
                 mock.patch.object(pi, "_await_group_gone", return_value=True), \
@@ -1676,6 +1768,37 @@ class ProcessIsolationTests(unittest.TestCase):
             self.assertEqual(pi._unseen_kernel_tasks(), 2)
             self.assertTrue(pi._no_competing_reaper_thread())
             self.assertFalse(pi._no_competing_reaper_thread(strict=True))
+
+    def test_an_unrepresented_kernel_task_refuses_the_strict_run_path(self):
+        marker = self.tmp / "executor-ran"
+
+        def executor(context, state, limits):
+            marker.write_text("ran")
+            return returned_observation(state)
+
+        with mock.patch.object(pi, "_unseen_kernel_tasks", return_value=1):
+            refused = pi.ProcessIsolation(strict=True).run(
+                executor=synthetic(executor),
+                state=entry_state(),
+                limits=Limits(max_seconds=LONG),
+            )
+        self.assertEqual(refused.abort, pi.ABORT_UNAVAILABLE)
+        self.assertFalse(marker.exists())
+        self.assertIsNone(refused.process_group)
+
+        # The default contract is unchanged: the task table is not consulted.
+        with mock.patch.object(
+            pi, "_unseen_kernel_tasks",
+            side_effect=AssertionError("must not be consulted"),
+        ):
+            accepted = pi.ProcessIsolation().run(
+                executor=synthetic(executor),
+                state=entry_state(),
+                limits=Limits(max_seconds=LONG),
+            )
+        self.assertIsNone(accepted.abort)
+        self.assertTrue(accepted.returned)
+        self.assert_group_gone(accepted)
 
     def test_an_inconsistent_task_snapshot_refuses_in_strict_mode(self):
         # /proc listed one task but enumerate() reports two live threads: the

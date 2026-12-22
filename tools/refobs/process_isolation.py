@@ -36,6 +36,12 @@ Design:
 - **One executor classification.** The marker is classified exactly as in the
   runner: an unmarked (or spoofed) executor is refused and genuine execution
   stays disabled.
+- **Minimal descriptor inheritance.** The child keeps only stdin/stdout/stderr
+  and the one result-pipe write end it needs. Every other inherited descriptor
+  is closed by ``/proc/self/fd`` enumeration -- the pinned BRAM descriptor
+  included, because the working image crosses the boundary as a path, not as a
+  descriptor -- and a sweep that cannot prove closure refuses instead of
+  running the executor with an unknown inherited set.
 - **Mediated child.** When the caller passes ``policy`` and ``permit``, the
   child enforces entry preflight, the ``MediatedMachine`` MMIO pre-block and
   the ``InstructionMeter`` under the budget. The parent re-validates the
@@ -611,6 +617,10 @@ def _write_record(fd, record):
 
 def _close_inherited_fds(keep):
     """Close every inherited descriptor but stdio and ``keep``.
+
+    The working BRAM image is handed to the child as a path, so the parent's
+    pinned BRAM descriptor is not needed here and is closed like any other
+    inherited descriptor: the child keeps no capability it does not use.
 
     Returns ``True`` only when every descriptor is known closed. ``/proc``
     enumeration is the only portable way to see descriptors that sit above a
