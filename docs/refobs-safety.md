@@ -423,14 +423,22 @@ sets a debugger flag (`src/huc6280.cpp:892`), and `HuC6202::WriteFromCPU`
 **Pre-blocked: ST0/ST1/ST2.** The probe owns the instruction step, so it refuses
 `ST0/ST1/ST2` *before* calling into the core
 (`tests/integration/native_executor_probe.cpp`). It emits one zero-cycle `vdc`
-record for the refused access, re-reads the VDC register that access would have
-mutated (address register for ST0, data register for ST1/ST2) and ends with
-`vdc_write_blocked` only when that sentinel is unchanged (otherwise
-`vdc_side_effect_observed`). The adapter corroborates the claim: the reason is
-accepted only with exactly one zero-cycle `vdc` record as the last record, and
-the existing `vdc` mapping refuses it with `VDC_WRITE_UNGUARDED`. The synthetic
-`vdc` integration fixture (sentinel AR=`$05`, guest `ST0 #$02`) checks that the
-VDC state is not mutated.
+record for the refused access -- the pre-block FACT that the opcode was never
+stepped -- and separately measures the VDC register that access would have
+mutated (address register for ST0, targeted data register for ST1/ST2) before
+and after, reported as `vdc_sentinel` on that record. The sentinel is only
+reported when both reads resolved; otherwise the field is `null`, so an
+unreadable sentinel is never two equal placeholders. The END reason separates
+the two claims: `vdc_write_blocked` requires a measured unchanged sentinel,
+`vdc_write_blocked_unmeasured` is the same pre-block without that confirmation,
+and `vdc_side_effect_observed` means the measured value changed. The adapter
+corroborates the reason: it needs exactly one zero-cycle ST-opcode `vdc` record
+as the last record, `blocked` needs an unchanged sentinel, `unmeasured` needs an
+absent one and a side-effect claim needs a changed one. The existing `vdc`
+mapping refuses the run with `VDC_WRITE_UNGUARDED` in every case. The synthetic
+fixtures cover ST0 (address-register sentinel `$05`) and ST1/ST2 (data register
+`$10`, sentinel `$1234`) and check that the targeted register is unchanged; a
+fourth targets an unreadable register and checks the `null`/`unmeasured` marker.
 
 **Still detect-and-refuse or excluded.** Block transfers are recorded as
 `block` and refused; an attempted or unattributed store is always refused. The
@@ -463,8 +471,10 @@ This is not a genuine executor and the gate stays BLOCKED. The exact gaps are:
 4. **No bus-cycle or VDC-side-effect attribution.** The before/after diff
    covers only the eight CPU-mapped banks. VDC/VRAM effects of `ST0/ST1/ST2`
    and block transfers are outside it; those opcodes are recorded as
-   `vdc`/`block` and refused, not measured. Even for ordinary stores the diff
-   does not attribute effects to individual bus cycles.
+   `vdc`/`block` and refused, not measured. The ST sentinel covers only the one
+   register the access targets (and is absent when that register is
+   unreadable), not the rest of the VDC or VRAM. Even for ordinary stores the
+   diff does not attribute effects to individual bus cycles.
 5. **Interrupt-return proof covers one entry/return pair.** RTI is proven with
    the same corroboration as RTS (three bytes popped, entry stack restored,
    post-return record at the stack-derived target, `END` agreement), and an
