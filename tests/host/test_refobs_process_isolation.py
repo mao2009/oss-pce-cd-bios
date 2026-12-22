@@ -41,6 +41,12 @@ ENTRY = 0xE006
 # Short deadlines keep the suite fast; every run is bounded by them.
 SHORT = 0.3
 LONG = 2.0
+# A fenced survivor self-terminates: bounded, so a failed group stop cannot
+# leave it running forever.
+SURVIVOR_LIFETIME = 5.0
+# The finally path may only observe a survivor's exit, never signal it.
+EXIT_OBSERVE_SECONDS = 3.0
+EXIT_POLL_SECONDS = 0.01
 ALLOWED_MMIO = 0x1F00
 PERMIT = Permit(
     permit_id="permit-test",
@@ -1027,20 +1033,37 @@ class ProcessIsolationTests(unittest.TestCase):
         self.assertEqual(outcome.abort, pi.ABORT_BRAM_MALFORMED)
         self.assertIsNone(real._pinned_fd)
 
-    def pin_process(self, pid):
-        """Pin ``pid``'s identity with a pidfd, or return None if unsupported.
+    def observe_exit(self, pid, *, seconds=EXIT_OBSERVE_SECONDS):
+        """Observe ``pid``'s exit without signalling it.
 
-        A pidfd names one process for its whole lifetime, so signalling through
-        it can never hit a different process that later reused the PID.
+        The PID is not owned here: it may already have been reused, so a
+        query is the only safe operation. Returns True once the PID is gone
+        and False when the bound expires (still alive, or not ours to see).
         """
-        open_pidfd = getattr(os, "pidfd_open", None)
-        if open_pidfd is None or not hasattr(signal, "pidfd_send_signal"):
-            return None
-        try:
-            return open_pidfd(pid)
-        except OSError:
-            return None
+        end = time.monotonic() + seconds
+        while True:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return True
+            except PermissionError:
+                return False
+            if time.monotonic() >= end:
+                return False
+            time.sleep(EXIT_POLL_SECONDS)
 
+    def finish_survivor(self, survivor, confirmed_gone, *,
+                        seconds=EXIT_OBSERVE_SECONDS):
+        """Finally-path cleanup of a survivor: observe, never signal.
+
+        A pidfd opened at this point would name whatever process holds the
+        numeric PID now, not the survivor, so it cannot establish ownership
+        retroactively. The survivor is bounded and self-terminating, so a
+        failed proof leaves only an exit observation to do.
+        """
+        if survivor is None or confirmed_gone:
+            return None
+        return self.observe_exit(survivor, seconds=seconds)
     def test_a_timed_out_group_is_stopped_and_confirmed_gone(self):
         # The timeout path must stop the group before reaping the leader: a
         # same-group survivor forked by the executor has to die too, and the
@@ -1054,7 +1077,7 @@ class ProcessIsolationTests(unittest.TestCase):
                     with open(survivor_pid, "w") as handle:
                         handle.write(str(os.getpid()))
                     os.closerange(3, os.sysconf("SC_OPEN_MAX"))
-                    time.sleep(30)
+                    time.sleep(SURVIVOR_LIFETIME)
                 finally:
                     os._exit(0)
             end = time.monotonic() + 5
@@ -1063,16 +1086,12 @@ class ProcessIsolationTests(unittest.TestCase):
             busy_forever()
 
         survivor = None
-        pidfd = None
         confirmed_gone = False
         try:
             outcome = self.run_isolated(executor, limits=Limits(max_seconds=SHORT))
             self.assertEqual(outcome.abort, pi.ABORT_DEADLINE)
             self.assert_group_gone(outcome)
             survivor = int(survivor_pid.read_text())
-            # Pin the identity BEFORE proving the process gone: a numeric PID
-            # is not ownership, because it can be reused the moment it exits.
-            pidfd = self.pin_process(survivor)
             with self.assertRaises(ProcessLookupError):
                 os.kill(survivor, 0)
             confirmed_gone = True
@@ -1082,20 +1101,59 @@ class ProcessIsolationTests(unittest.TestCase):
                     survivor = int(survivor_pid.read_text())
                 except ValueError:
                     survivor = None
-            # Clean up only through the pinned handle, and only when the
-            # normal proof did not complete: a confirmed-gone process gets no
-            # signal at all. A pidfd keeps naming the original process even
-            # after its PID is reused; a bare PID never does.
-            if pidfd is not None and not confirmed_gone:
-                try:
-                    signal.pidfd_send_signal(pidfd, signal.SIGKILL)
-                except (ProcessLookupError, OSError):
-                    pass
-                finally:
-                    os.close(pidfd)
-            elif pidfd is not None:
-                os.close(pidfd)
+            # Never signal on this path: the numeric PID (and a pidfd opened
+            # only now) may already name a different process. The survivor is
+            # bounded, so observing its exit is the whole cleanup.
+            self.finish_survivor(survivor, confirmed_gone)
 
+    def test_a_failed_group_proof_never_signals_the_survivor(self):
+        # R-01 regression: assert_group_gone raises inside the try block, so
+        # the finally path runs without a confirmed exit. No signal may be
+        # sent to the survivor PID, and no pidfd may be opened or used.
+        survivor = 4242
+        kills = []
+        observed = []
+
+        def record_kill(pid, sig):
+            kills.append((pid, sig))
+
+        with mock.patch.object(os, "kill", side_effect=record_kill), \
+                mock.patch.object(os, "killpg") as killpg, \
+                mock.patch.object(os, "pidfd_open", create=True) as pidfd_open, \
+                mock.patch.object(
+                    signal, "pidfd_send_signal", create=True
+                ) as pidfd_signal:
+            with self.assertRaises(AssertionError):
+                try:
+                    self.assert_group_gone(
+                        mock.Mock(group_gone=False, process_group=survivor)
+                    )
+                finally:
+                    observed.append(
+                        self.finish_survivor(survivor, False, seconds=0.05)
+                    )
+
+        # The survivor answered the query for the whole short bound.
+        self.assertEqual(observed, [False])
+        self.assertTrue(kills)
+        # Every call was the non-signalling existence probe, never a signal.
+        self.assertEqual({call for call in kills}, {(survivor, 0)})
+        killpg.assert_not_called()
+        pidfd_open.assert_not_called()
+        pidfd_signal.assert_not_called()
+
+    def test_a_confirmed_gone_survivor_gets_no_signal_or_query(self):
+        with mock.patch.object(os, "kill") as kill, \
+                mock.patch.object(os, "killpg") as killpg, \
+                mock.patch.object(os, "pidfd_open", create=True) as pidfd_open, \
+                mock.patch.object(
+                    signal, "pidfd_send_signal", create=True
+                ) as pidfd_signal:
+            self.assertIsNone(self.finish_survivor(4242, True))
+        kill.assert_not_called()
+        killpg.assert_not_called()
+        pidfd_open.assert_not_called()
+        pidfd_signal.assert_not_called()
     def test_a_same_group_survivor_is_stopped_before_the_result_is_accepted(self):
         # CR-01: the executor spawns a child in the same process group that
         # closes its copy of the result pipe and stays alive. The leader then
