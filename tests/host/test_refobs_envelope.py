@@ -12,7 +12,9 @@ refused, exactly as in the runner. The one deliberate ``sys.settrace(None)``
 below belongs to the sticky charge-hook test; the meter now refuses a lost
 trace, so ordinary tests do not clear tracing.
 """
+import hashlib
 import itertools
+import os
 import sys
 import tempfile
 import time
@@ -21,11 +23,18 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX platforms
+    fcntl = None
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 
-from refobs import authority, envelope, isolation, nonce_store, permit, runner, sanitize  # noqa: E402
+from refobs import authority, challenge, envelope, environment, isolation  # noqa: E402
+from refobs import generation_anchor, nonce_store, permit, provenance, runner, sanitize  # noqa: E402
 from refobs import process_isolation as pi  # noqa: E402
+from refobs.approval import ApprovalRecord  # noqa: E402
 from refobs.contract import EntryState, Limits, Observation, Refused  # noqa: E402
 from refobs.hardstop import HardStopTimeout  # noqa: E402
 
@@ -34,6 +43,29 @@ ENTRY = 0xE006
 ROM = "a" * 64
 ENVIRONMENT = "host-test-environment"
 ALLOWED_MMIO = 0x1F00
+EXECUTOR_ID = "host-model.synthetic-test"
+CORE = "e" * 64
+SECRET = b"test-only-environment-secret"
+
+
+def memfd_sealing_supported():
+    """Whether this host can actually seal a memfd (sandboxes may block it)."""
+    if fcntl is None or not hasattr(fcntl, "F_ADD_SEALS") or not hasattr(os, "memfd_create"):
+        return False
+    try:
+        descriptor = os.memfd_create("refobs-envelope-seal-probe")
+    except OSError:
+        return False
+    try:
+        fcntl.fcntl(descriptor, fcntl.F_ADD_SEALS, fcntl.F_SEAL_SEAL)
+    except OSError:
+        return False
+    finally:
+        os.close(descriptor)
+    return True
+
+
+SEALING_SUPPORTED = memfd_sealing_supported()
 
 
 class FakeClock:
@@ -150,6 +182,73 @@ class UnchargedPolicy:
         return None
 
 
+class MemoryReplayStore:
+    """TEST DOUBLE: in-process single-use guard for challenge nonces."""
+
+    def __init__(self):
+        self._used = set()
+
+    def consume(self, nonce, *, not_after, now=None):
+        if nonce in self._used:
+            return False
+        self._used.add(nonce)
+        return True
+
+
+class ChallengeGate:
+    """TEST DOUBLE: wraps a real launch verification behind ``verify``."""
+
+    def __init__(self, verify):
+        self._verify = verify
+        self.calls = []
+
+    def verify(self, binding):
+        self.calls.append(binding)
+        return self._verify(binding)
+
+
+class RefusingChallenge:
+    """TEST DOUBLE: a challenge gate that always refuses with ``code``."""
+
+    def __init__(self, code="CHALLENGE_INVALID"):
+        self.code = code
+        self.calls = []
+
+    def verify(self, binding):
+        self.calls.append(binding)
+        raise Refused(self.code)
+
+
+class EvidenceProvider:
+    """TEST DOUBLE: per-hazard evidence, never synthesized."""
+
+    def __init__(self, per_hazard=None):
+        self.per_hazard = per_hazard or {}
+        self.calls = []
+
+    def evidence_for(self, *, environment_id, hazard):
+        self.calls.append((environment_id, hazard))
+        return self.per_hazard.get(hazard, ())
+
+
+def measurement(environment_id=ENVIRONMENT):
+    """One HARDWARE_MEASUREMENT evidence record (the only CONTROLLED kind)."""
+    return environment.EnvironmentEvidence(
+        environment_id=environment_id,
+        kind=environment.HARDWARE_MEASUREMENT,
+        source="host-test-measurement",
+        digest="f" * 64,
+    )
+
+
+class StoreAuthority(TestDoubleAuthority):
+    """TEST DOUBLE: an authority that exposes one nonce store."""
+
+    def __init__(self, store=None):
+        super().__init__()
+        self.nonce_store = store
+
+
 class ExecutionEnvelopeTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -159,6 +258,9 @@ class ExecutionEnvelopeTests(unittest.TestCase):
         self.original.write_bytes(b"0123456789")
         self.working.write_bytes(b"0123456789")
         self.digest = isolation.sha256_file(self.working)
+        self.probe = Path(self._tmp.name) / "probe.bin"
+        self.probe.write_bytes(b"synthetic verified launch input")
+        self.probe_sha = hashlib.sha256(self.probe.read_bytes()).hexdigest()
         self.clock = FakeClock()
         self.ledger = permit.PermitLedger(
             now=self.clock,
@@ -228,6 +330,101 @@ class ExecutionEnvelopeTests(unittest.TestCase):
         self.assertEqual(outcome.abort, sanitize.sanitize_code(code))
         self.assertEqual(outcome.report["abort"], outcome.abort)
         self.assertEqual(set(outcome.report), set(sanitize.REPORT_KEYS))
+
+    # -- opt-in pre-launch gate helpers --------------------------------------
+
+    def approval_record(self, limits=None):
+        """An Owner-signed-record shape the provenance manifest can bind to."""
+        limits = Limits() if limits is None else limits
+        return ApprovalRecord(
+            approval_id="approval-provenance-1",
+            key_id="owner-key-1",
+            environment_id=ENVIRONMENT,
+            environment_key_fingerprint="c" * 64,
+            executor_id=EXECUTOR_ID,
+            slot=SLOT,
+            entry=ENTRY,
+            run_id="run-1",
+            rom_sha256=ROM,
+            bram_image_sha256=self.digest,
+            limits=limits,
+            save_data_protected=True,
+            issued_at=self.clock.now,
+            not_after=self.clock.now + 30,
+            nonce="d" * 64,
+        )
+
+    def provenance_config(self, *, manifest_probe=None, registry=None,
+                          approval=None, limits=None):
+        limits = Limits() if limits is None else limits
+        manifest = provenance.ProvenanceManifest(
+            schema=provenance.PROVENANCE_SCHEMA,
+            probe_binary_sha256=(
+                self.probe_sha if manifest_probe is None else manifest_probe
+            ),
+            pinned_core_sha256=CORE,
+            executor_id=EXECUTOR_ID,
+            rom_sha256=ROM,
+            environment_id=ENVIRONMENT,
+            limits_digest=provenance.limits_digest(limits),
+        )
+        return {
+            "manifest": manifest,
+            "path": self.probe,
+            "registry": (
+                {self.probe_sha: "reviewed"} if registry is None else registry
+            ),
+            "probe_binary_sha256": self.probe_sha,
+            "pinned_core_sha256": CORE,
+            "approval": self.approval_record(limits) if approval is None else approval,
+        }
+
+    def challenge_gate(self, *, binding=None, now=None, issuer=None):
+        """A real challenge/response verification wrapped as a launch gate."""
+        binding = self.binding if binding is None else binding
+        now = self.clock.now if now is None else now
+        issuer = challenge.ChallengeIssuer() if issuer is None else issuer
+        issued = issuer.issue(
+            environment_id=ENVIRONMENT,
+            now=now,
+            ttl_seconds=10,
+            binding=binding,
+            nonce_factory=lambda size: b"\x11" * size,
+        )
+        response = challenge.EnvironmentResponder(SECRET).respond(issued)
+        replay = MemoryReplayStore()
+
+        def verify(current):
+            return challenge.verify_for_launch(
+                issued,
+                response,
+                binding=current,
+                environment_id=ENVIRONMENT,
+                secret_lookup=lambda environment_id: SECRET,
+                now=now + 1,
+                replay_store=replay,
+                issuer=issuer,
+            )
+
+        return ChallengeGate(verify)
+
+    def evidence_provider(self, *, controlled=True):
+        if not controlled:
+            return EvidenceProvider()
+        return EvidenceProvider(
+            {
+                environment.HAZARD_H4: (measurement(),),
+                environment.HAZARD_H5: (measurement(),),
+            }
+        )
+
+    def anchored_store(self, *, anchor=None, name="anchor.sqlite3"):
+        return nonce_store.NonceStore(
+            Path(self._tmp.name) / name,
+            namespace="envelope-anchor-test",
+            clock=self.clock,
+            anchor=anchor,
+        )
 
     # -- authority boundary -------------------------------------------------
 
@@ -1118,6 +1315,277 @@ class ExecutionEnvelopeTests(unittest.TestCase):
         second = self.run_envelope(identified(executor), authority=auth)
         self.assert_abort(second, "APPROVAL_REPLAYED")
         self.assertEqual(calls, [])
+
+    # -- opt-in pre-launch gates --------------------------------------------
+
+    def _sentinel_executor(self):
+        calls = []
+
+        def executor(machine, charge, state, limits):
+            calls.append(True)
+            return observation()
+
+        return identified(executor), calls
+
+    def test_challenge_refusal_alone_calls_nothing(self):
+        executor, calls = self._sentinel_executor()
+        outcome = self.run_envelope(
+            executor, challenge=RefusingChallenge("CHALLENGE_EXPIRED")
+        )
+        self.assert_abort(outcome, "CHALLENGE_EXPIRED")
+        self.assertEqual(calls, [])
+        self.assertEqual(self.consumed, [])
+
+    def test_valid_challenge_never_substitutes_for_the_authority(self):
+        executor, calls = self._sentinel_executor()
+        gate = self.challenge_gate()
+        outcome = self.run_envelope(
+            executor,
+            authority=authority.UnconfiguredAuthority(),
+            challenge=gate,
+        )
+        self.assert_abort(outcome, "TRUSTED_APPROVAL_UNAVAILABLE")
+        self.assertEqual(calls, [])
+        # The authority decides first, so the valid challenge is never reached.
+        self.assertEqual(gate.calls, [])
+
+    def test_valid_approval_never_substitutes_for_the_challenge(self):
+        executor, calls = self._sentinel_executor()
+        gate = RefusingChallenge("CHALLENGE_INVALID")
+        outcome = self.run_envelope(executor, challenge=gate)
+        self.assert_abort(outcome, "CHALLENGE_INVALID")
+        self.assertEqual(len(gate.calls), 1)
+        self.assertEqual(calls, [])
+        self.assertEqual(self.consumed, [])
+
+    def test_challenge_accepts_a_plain_callable(self):
+        seen = []
+
+        def gate(binding):
+            seen.append(binding)
+            return True
+
+        def executor(machine, charge, state, limits):
+            return observation(instructions=self.policy.budget.instructions)
+
+        outcome = self.run_envelope(executor, challenge=gate)
+        self.assertIsNone(outcome.abort)
+        self.assertEqual(seen, [self.binding])
+
+    def test_challenge_that_does_not_return_true_is_refused(self):
+        executor, calls = self._sentinel_executor()
+        outcome = self.run_envelope(executor, challenge=lambda binding: None)
+        self.assert_abort(outcome, "CHALLENGE_REFUSED")
+        self.assertEqual(calls, [])
+
+    def test_environment_uncontrolled_is_refused(self):
+        executor, calls = self._sentinel_executor()
+        outcome = self.run_envelope(
+            executor, environment_provider=self.evidence_provider(controlled=False)
+        )
+        self.assert_abort(outcome, "ENVIRONMENT_H4_UNCONTROLLED")
+        self.assertEqual(calls, [])
+        self.assertEqual(self.consumed, [])
+
+    def test_environment_partial_is_never_promoted(self):
+        provider = EvidenceProvider(
+            {
+                environment.HAZARD_H4: (
+                    environment.EnvironmentEvidence(
+                        environment_id=ENVIRONMENT,
+                        kind=environment.HOST_IDENTITY_DECLARED,
+                        source="host-test-declaration",
+                        digest="a" * 64,
+                    ),
+                )
+            }
+        )
+        executor, calls = self._sentinel_executor()
+        outcome = self.run_envelope(executor, environment_provider=provider)
+        self.assert_abort(outcome, "ENVIRONMENT_H4_PARTIAL")
+        self.assertEqual(calls, [])
+
+    def test_environment_id_must_match_the_binding(self):
+        executor, calls = self._sentinel_executor()
+        outcome = self.run_envelope(
+            executor,
+            environment_provider=self.evidence_provider(),
+            environment_id="other-environment",
+        )
+        self.assert_abort(outcome, "ENVIRONMENT_BINDING_MISMATCH")
+        self.assertEqual(calls, [])
+
+    def test_controlled_environment_lets_the_executor_run(self):
+        def executor(machine, charge, state, limits):
+            return observation(instructions=self.policy.budget.instructions)
+
+        outcome = self.run_envelope(
+            executor, environment_provider=self.evidence_provider()
+        )
+        self.assertIsNone(outcome.abort)
+
+    def test_provenance_mismatch_refuses_before_the_sentinel_executor(self):
+        executor, calls = self._sentinel_executor()
+        config = self.provenance_config(manifest_probe="0" * 64)
+        outcome = self.run_envelope(executor, provenance=config)
+        self.assert_abort(outcome, "PROVENANCE_PROBE_MISMATCH")
+        self.assertEqual(calls, [])
+
+    def test_unregistered_provenance_target_refuses_before_the_sentinel_executor(self):
+        executor, calls = self._sentinel_executor()
+        config = self.provenance_config(registry=frozenset())
+        outcome = self.run_envelope(executor, provenance=config)
+        self.assert_abort(outcome, "PROVENANCE_TARGET_UNREGISTERED")
+        self.assertEqual(calls, [])
+
+    @unittest.skipUnless(SEALING_SUPPORTED, "memfd sealing is unavailable")
+    def test_provenance_descriptor_is_open_for_the_executor_and_closed_after(self):
+        observed = []
+        holder = {}
+
+        def executor(machine, charge, state, limits):
+            descriptor = holder["envelope"].verified_input_fd
+            observed.append((descriptor, os.fstat(descriptor).st_size))
+            return observation(instructions=self.policy.budget.instructions)
+
+        env = self.envelope(provenance=self.provenance_config())
+        holder["envelope"] = env
+        outcome = env.run(
+            binding=self.binding,
+            limits=Limits(),
+            state=entry_state(),
+            executor=identified(executor),
+        )
+        self.assertIsNone(outcome.abort)
+        descriptor, size = observed[0]
+        self.assertIsNotNone(descriptor)
+        self.assertEqual(size, len(b"synthetic verified launch input"))
+        with self.assertRaises(OSError):
+            os.fstat(descriptor)
+        self.assertIsNone(env.verified_input_fd)
+
+    def test_production_without_anchor_refuses(self):
+        executor, calls = self._sentinel_executor()
+        outcome = self.run_envelope(
+            executor, production=True, nonce_store=self.anchored_store()
+        )
+        self.assert_abort(outcome, "NONCE_STORE_ANCHOR_REQUIRED")
+        self.assertEqual(calls, [])
+
+    def test_production_reads_the_authority_store(self):
+        executor, calls = self._sentinel_executor()
+        outcome = self.run_envelope(
+            executor,
+            production=True,
+            authority=StoreAuthority(self.anchored_store()),
+        )
+        self.assert_abort(outcome, "NONCE_STORE_ANCHOR_REQUIRED")
+        self.assertEqual(calls, [])
+
+    def test_production_with_anchor_runs(self):
+        def executor(machine, charge, state, limits):
+            return observation(instructions=self.policy.budget.instructions)
+
+        outcome = self.run_envelope(
+            executor,
+            production=True,
+            nonce_store=self.anchored_store(anchor=generation_anchor.InMemoryAnchor()),
+        )
+        self.assertIsNone(outcome.abort)
+
+    def test_challenge_environment_and_production_gates_together_run(self):
+        ran = []
+
+        def executor(machine, charge, state, limits):
+            ran.append(True)
+            return observation(instructions=self.policy.budget.instructions)
+
+        outcome = self.run_envelope(
+            executor,
+            challenge=self.challenge_gate(),
+            environment_provider=self.evidence_provider(),
+            production=True,
+            nonce_store=self.anchored_store(
+                anchor=generation_anchor.InMemoryAnchor(), name="combined.sqlite3"
+            ),
+        )
+        self.assertIsNone(outcome.abort)
+        self.assertEqual(ran, [True])
+
+    @unittest.skipUnless(SEALING_SUPPORTED, "memfd sealing is unavailable")
+    def test_all_gates_satisfied_runs_the_synthetic_executor(self):
+        ran = []
+
+        def executor(machine, charge, state, limits):
+            ran.append(True)
+            machine.write(ALLOWED_MMIO, 0x01)
+            return observation(
+                mmio_writes=machine.mmio_writes,
+                returned=True,
+                return_proven=True,
+                return_kind="RTS",
+                instructions=self.policy.budget.instructions,
+            )
+
+        outcome = self.run_envelope(
+            executor,
+            challenge=self.challenge_gate(),
+            environment_provider=self.evidence_provider(),
+            provenance=self.provenance_config(),
+            production=True,
+            nonce_store=self.anchored_store(
+                anchor=generation_anchor.InMemoryAnchor(), name="all-gates.sqlite3"
+            ),
+        )
+        self.assertIsNone(outcome.abort)
+        self.assertEqual(ran, [True])
+        self.assertEqual(outcome.report["return_kind"], "RTS")
+
+    # -- return kind in the sanitized report --------------------------------
+
+    def test_report_carries_a_proven_return_kind(self):
+        for kind in ("RTS", "RTI"):
+            policy = self.policy_for()
+
+            def executor(machine, charge, state, limits, kind=kind, policy=policy):
+                return observation(
+                    returned=True,
+                    return_proven=True,
+                    return_kind=kind,
+                    instructions=policy.budget.instructions,
+                )
+
+            with self.subTest(kind=kind):
+                outcome = self.run_envelope(executor, policy=policy)
+                self.assertIsNone(outcome.abort)
+                self.assertEqual(outcome.report["return_kind"], kind)
+
+    def test_unproven_return_kind_is_unknown(self):
+        def executor(machine, charge, state, limits):
+            return observation(
+                returned=True,
+                return_proven=False,
+                return_kind="RTS",
+                instructions=self.policy.budget.instructions,
+            )
+
+        outcome = self.run_envelope(executor)
+        self.assertIsNone(outcome.abort)
+        self.assertEqual(outcome.report["return_kind"], "UNKNOWN")
+
+    def test_abort_clears_the_return_kind(self):
+        def executor(machine, charge, state, limits):
+            return observation(
+                returned=True,
+                return_proven=True,
+                return_kind="RTS",
+                abort="MMIO_FORBIDDEN",
+                instructions=self.policy.budget.instructions,
+            )
+
+        outcome = self.run_envelope(executor)
+        self.assertEqual(outcome.abort, "MMIO_FORBIDDEN")
+        self.assertEqual(outcome.report["return_kind"], "UNKNOWN")
 
 
 class StructuralAuthority:

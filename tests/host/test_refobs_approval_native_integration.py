@@ -302,6 +302,10 @@ class CombinedEnvelopeTests(unittest.TestCase):
                 self.assertTrue(value is None or (
                     isinstance(value, str) and value.isupper()), "bad abort token")
                 continue
+            if key == "return_kind":
+                self.assertIn(value, ("RTS", "RTI", "UNKNOWN"),
+                              "bad return kind token")
+                continue
             self.assertIn(type(value), (bool, int),
                           "%s leaked a non-count value" % key)
         self.assertEqual(outcome.abort, outcome.report["abort"])
