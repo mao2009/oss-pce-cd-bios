@@ -47,7 +47,11 @@ def memfd_sealing_supported():
     if fcntl is None or not hasattr(fcntl, "F_ADD_SEALS") or not hasattr(os, "memfd_create"):
         return False
     try:
-        descriptor = os.memfd_create("refobs-seal-probe")
+        # The probe must be created sealable, exactly like the launch memfd:
+        # F_ADD_SEALS on a memfd without MFD_ALLOW_SEALING fails with EPERM and
+        # would make this host look seal-less.
+        descriptor = os.memfd_create(
+            "refobs-seal-probe", getattr(os, "MFD_ALLOW_SEALING", 0))
     except OSError:
         return False
     try:
@@ -297,6 +301,25 @@ class OpenVerifiedInputTests(unittest.TestCase):
     def test_verified_input_yields_the_bytes(self):
         with provenance.open_verified_input(self.path, self.sha256) as fd:
             self.assertEqual(os.pread(fd, len(self.data) + 1, 0), self.data)
+
+    def test_memfd_is_created_sealable(self):
+        # F_ADD_SEALS only works on a memfd created with MFD_ALLOW_SEALING, so
+        # the flag is asserted even on hosts whose sandbox blocks the seal
+        # itself (the seal path would otherwise silently never work).
+        flags_seen = {}
+        real = os.memfd_create
+
+        def capture(*args, **kwargs):
+            flags_seen["flags"] = args[1] if len(args) > 1 else kwargs.get("flags", 0)
+            return real(*args, **kwargs)
+
+        with mock.patch.object(provenance.os, "memfd_create", side_effect=capture):
+            with provenance.open_verified_input(self.path, self.sha256) as fd:
+                self.assertEqual(os.pread(fd, len(self.data) + 1, 0), self.data)
+        self.assertTrue(
+            flags_seen["flags"] & getattr(os, "MFD_ALLOW_SEALING", 0),
+            "the launch memfd must be sealable",
+        )
 
     def test_wrong_content_refused(self):
         self.assert_refused("PROVENANCE_INPUT_MISMATCH", self.path, "0" * 64)
