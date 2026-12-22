@@ -20,6 +20,8 @@
 - `head_sha`: 観測対象の正確なソース HEAD（40 桁小文字 hex）
 - `owner_approval_ref`: 所有者の別経路承認を指す不透明トークン（パス・秘密・メディア識別子を含めない）
 
+`head_sha` はホストが与える pin であり、実行中のバイナリがその HEAD からビルドされたことを証明する attestation ではない。ホストが自己申告した値として扱う。
+
 固定コード:
 
 - `LOCAL_HEAD_SHA_INVALID` / `LOCAL_OWNER_REF_INVALID` / `LOCAL_APPROVAL_SCOPE_INVALID`
@@ -35,8 +37,8 @@
 
 ## 一回限りと期限
 
-- 1 承認 → 1 permit → 1 実行。成功した verify は認可を消費し、2 回目は `LOCAL_APPROVAL_ALREADY_USED` で拒否する。
-- `now() >= approval.not_after` は `LOCAL_APPROVAL_EXPIRED` で拒否する。期限切れは黙って受理されない。
+- 1 承認 → 1 permit → 1 実行。成功した verify は認可を消費し、2 回目は `LOCAL_APPROVAL_ALREADY_USED` で拒否する。一回限りは `LocalObservationAuthority` インスタンス単位であり、permit 側は `PermitLedger` 単位でもう一度一回限りを確認する。プロセスをまたいで永続する nonce は持たない（暗号学的承認の作業とともに延期する）。
+- `now() >= approval.not_after` は `LOCAL_APPROVAL_EXPIRED` で拒否する。`not_after` が非数値・非有限（NaN/Inf）の場合は比較前に `LOCAL_APPROVAL_NOT_AFTER_INVALID` で拒否する。期限切れは黙って受理されない。
 - permit 側でも `PermitLedger.consume` が一回限り・期限・束縛を再確認する。
 
 ## 実行とラベル
@@ -47,7 +49,7 @@
 - `head_sha` は pin された HEAD。
 - これらは sanitized `report` の固定キー（`REPORT_KEYS`）には追加しない。
 
-executor は既存の分類（`GENUINE` / `SYNTHETIC` / `NATIVE` / `UNKNOWN`）を再利用する。ローカル実行はホストモデルの `SYNTHETIC` 種別であり、新しい executor marker は導入しない。
+executor は既存の分類（`GENUINE` / `SYNTHETIC` / `NATIVE` / `UNKNOWN`）を再利用する。`LocalObservationEnvelope` は基底の分類をそのまま使い、自身では executor kind を制限しない。`SYNTHETIC` はホストモデル経路、`NATIVE` は guard 付き record-stream 経路として基底の native 分岐が独自の guard / process isolation の下で受け入れる。`GENUINE` は引き続き `GENUINE_EXECUTION_DISABLED` で拒否する。新しい executor marker は導入しない。
 
 ## 恒久 JSR ゲートとリリースゲート
 

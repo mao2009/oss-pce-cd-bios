@@ -319,6 +319,26 @@ class LocalObservationVerifyTests(LocalObservationCase):
             self.authority.verify(self.binding)
         self.assertEqual(caught.exception.code, "LOCAL_APPROVAL_EXPIRED")
 
+    def test_non_finite_not_after_is_refused_before_comparison(self):
+        for value in (float("nan"), float("inf")):
+            with self.subTest(value=value):
+                approval = approval_obj(
+                    self.clock,
+                    bram_image_sha256=self.digest,
+                    not_after=value,
+                )
+                record = local_observation.LocalObservationRecord(
+                    approval=approval,
+                    head_sha=HEAD,
+                    owner_approval_ref="owner-ref-001",
+                )
+                authority = self.make_authority(record=record)
+                with self.assertRaises(Refused) as caught:
+                    authority.verify(self.binding)
+                self.assertEqual(
+                    caught.exception.code, "LOCAL_APPROVAL_NOT_AFTER_INVALID"
+                )
+
     def test_verify_is_one_shot(self):
         self.assertIs(self.authority.verify(self.binding), self.approval)
         with self.assertRaises(Refused) as caught:

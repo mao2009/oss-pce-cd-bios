@@ -207,7 +207,10 @@ class LocalObservationAuthority:
         now = self._now()
         if type(now) not in (int, float) or not math.isfinite(now):
             raise Refused("LOCAL_VERIFICATION_FAILED")
-        if now >= approval.not_after:
+        not_after = approval.not_after
+        if type(not_after) not in (int, float) or not math.isfinite(not_after):
+            raise Refused("LOCAL_APPROVAL_NOT_AFTER_INVALID")
+        if now >= not_after:
             raise Refused("LOCAL_APPROVAL_EXPIRED")
 
 

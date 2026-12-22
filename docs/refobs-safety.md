@@ -58,6 +58,17 @@ stays 0/81.
   RTS (or equivalent), never inferred from correlation.
 - `sanitize.py` -- fixed report keys and counts only: no paths, hashes, raw
   memory bytes, register values or media identity.
+- `local_observation.py` -- local-only, unauthenticated authorization path
+  (Round 38). A structured `LocalObservationRecord` pins the HEAD sha, the API
+  slot/entry, environment id, Limits, ROM sha256 and disposable-BRAM sha256.
+  `LocalObservationAuthority` is a distinct type from the signed Owner path
+  (no signature, nonce store, key material or trust anchor) and is one-shot and
+  expiring; it implements the structural `verify_for` entry point the envelope
+  prefers. One-shot is per authority instance plus per `PermitLedger`, with no
+  durable cross-process nonce. `LocalObservationEnvelope` reuses the base
+  envelope unchanged and labels its outcome `LOCAL_UNAUTHENTICATED`; the label
+  is not added to the sanitized report. This path never unseals the permanent
+  JSR gate or the release gate.
 - `process_isolation.py` -- runs one executor callable in a child that leads its
   own session and process group, keeps the deadline in the parent, `SIGKILL`s
   the group on expiry, reaps it and confirms it is gone (`killpg(pgid, 0)` ->
