@@ -511,9 +511,11 @@ class VerifyLaunchTests(unittest.TestCase):
             self.assert_refused("PROVENANCE_SEAL_UNAVAILABLE")
 
     def test_host_without_sealing_refuses_the_launch(self):
-        if SEALING_SUPPORTED:
-            self.skipTest("this host supports memfd sealing")
-        self.assert_refused("PROVENANCE_SEAL_UNAVAILABLE")
+        # Simulate the host deterministically instead of skipping on a sealing
+        # host: a host-conditional skip is an unlisted SKIP in CI evidence and
+        # would prove nothing on the hosts that can seal.
+        with mock.patch.object(provenance, "_F_ADD_SEALS", None):
+            self.assert_refused("PROVENANCE_SEAL_UNAVAILABLE")
 
 
 class SanitizeProvenanceCodesTests(unittest.TestCase):
