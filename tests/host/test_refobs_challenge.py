@@ -19,7 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 
-from refobs import challenge, nonce_store  # noqa: E402
+from refobs import authority, challenge, nonce_store  # noqa: E402
 from refobs.contract import Refused  # noqa: E402
 
 ENVIRONMENT = "host-test-environment"
@@ -72,6 +72,22 @@ def secret_lookup(environment_id, *, secret=SECRET):
     return None
 
 
+def make_binding(**overrides):
+    values = dict(
+        slot=2,
+        entry=0xE000,
+        run_id="run-1",
+        rom_sha256="a" * 64,
+        bram_image_sha256="b" * 64,
+        environment_id=ENVIRONMENT,
+    )
+    values.update(overrides)
+    return authority.ExecutionBinding(**values)
+
+
+BINDING = make_binding()
+
+
 def make_challenge(**overrides):
     values = dict(
         environment_id=ENVIRONMENT,
@@ -96,6 +112,86 @@ def verify(ch, response, **overrides):
     )
     values.update(overrides)
     return challenge.verify_challenge_response(ch, response, **values)
+
+
+def issue(issuer=None, *, binding=BINDING, **overrides):
+    if issuer is None:
+        issuer = challenge.ChallengeIssuer()
+    values = dict(
+        environment_id=ENVIRONMENT,
+        now=NOW,
+        ttl_seconds=TTL,
+        nonce_factory=fixed_nonce_factory,
+    )
+    values.update(overrides)
+    return issuer.issue(binding=binding, **values), issuer
+
+
+def verify_launch(ch, response, *, issuer, **overrides):
+    values = dict(
+        binding=BINDING,
+        environment_id=ENVIRONMENT,
+        secret_lookup=secret_lookup,
+        now=NOW + 1,
+        replay_store=MemoryReplayStore(),
+        issuer=issuer,
+    )
+    values.update(overrides)
+    return challenge.verify_for_launch(ch, response, **values)
+
+
+class MemoryIssuanceStore:
+    """TEST DOUBLE: in-process stand-in for a durable issuance store."""
+
+    def __init__(self, *, record_answer=True, consume_answer=True):
+        self.issued = {}
+        self.consumed = set()
+        self.record_calls = []
+        self.consume_calls = []
+        self.record_answer = record_answer
+        self.consume_answer = consume_answer
+
+    def record(self, issuance, *, now):
+        self.record_calls.append((issuance, now))
+        if self.record_answer is not True:
+            return self.record_answer
+        existing = self.issued.get(issuance.challenge.nonce)
+        if existing is not None and existing != issuance:
+            return False
+        self.issued[issuance.challenge.nonce] = issuance
+        return True
+
+    def lookup(self, nonce):
+        return self.issued.get(nonce)
+
+    def consume(self, issuance, *, now):
+        self.consume_calls.append((issuance, now))
+        if self.consume_answer is not True:
+            return self.consume_answer
+        nonce = issuance.challenge.nonce
+        if nonce in self.consumed:
+            return False
+        self.consumed.add(nonce)
+        return True
+
+
+class BrokenLookupStore(MemoryIssuanceStore):
+    def lookup(self, nonce):
+        raise RuntimeError("boom")
+
+
+class RaisingIssuanceStore:
+    def __init__(self, error):
+        self._error = error
+
+    def record(self, issuance, *, now):
+        raise self._error
+
+    def lookup(self, nonce):
+        raise self._error
+
+    def consume(self, issuance, *, now):
+        raise self._error
 
 
 class ChallengeGenerationTests(unittest.TestCase):
@@ -477,6 +573,374 @@ class ProductionNonceStoreIntegrationTests(unittest.TestCase):
         )
         self.assertIs(verify(ch, response, replay_store=first), True)
         self.assertIs(verify(ch, response, replay_store=second), True)
+
+
+class ChallengeIssuerTests(unittest.TestCase):
+    def test_issue_records_a_pending_challenge(self):
+        ch, issuer = issue()
+        self.assertEqual(issuer.check(ch), BINDING)
+
+    def test_issue_without_a_binding_is_allowed_but_unbound(self):
+        ch, issuer = issue(binding=None)
+        self.assertIsNone(issuer.check(ch))
+
+    def test_issue_rejects_a_non_binding(self):
+        issuer = challenge.ChallengeIssuer()
+        for value in (object(), "binding", {"slot": 2}):
+            with self.subTest(value=value):
+                with self.assertRaises(Refused) as caught:
+                    issue(issuer, binding=value)
+                self.assertEqual(caught.exception.code, "CHALLENGE_BINDING_INVALID")
+
+    def test_constructor_is_strict(self):
+        for kwargs in (
+            {"max_pending": 0},
+            {"max_pending": True},
+            {"max_pending": "1"},
+            {"store": object()},
+        ):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(Refused) as caught:
+                    challenge.ChallengeIssuer(**kwargs)
+                self.assertEqual(caught.exception.code, "CHALLENGE_ISSUER_INVALID")
+
+    def test_unissued_challenge_is_unknown(self):
+        issuer = challenge.ChallengeIssuer()
+        with self.assertRaises(Refused) as caught:
+            issuer.check(make_challenge())
+        self.assertEqual(caught.exception.code, "CHALLENGE_ISSUER_UNKNOWN")
+
+    def test_issued_for_another_environment_is_reported(self):
+        ch, issuer = issue()
+        object.__setattr__(ch, "environment_id", OTHER_ENVIRONMENT)
+        with self.assertRaises(Refused) as caught:
+            issuer.check(ch)
+        self.assertEqual(
+            caught.exception.code, "CHALLENGE_ISSUER_ENVIRONMENT_MISMATCH"
+        )
+
+    def test_tampered_challenge_is_a_mismatch(self):
+        ch, issuer = issue()
+        object.__setattr__(ch, "issued_at", ch.issued_at + 1)
+        object.__setattr__(ch, "expires_at", ch.expires_at + 1)
+        with self.assertRaises(Refused) as caught:
+            issuer.check(ch)
+        self.assertEqual(caught.exception.code, "CHALLENGE_ISSUER_MISMATCH")
+
+    def test_consume_is_one_shot(self):
+        ch, issuer = issue()
+        self.assertEqual(issuer.consume(ch, now=NOW + 1), BINDING)
+        for action in (issuer.check,
+                       lambda value: issuer.consume(value, now=NOW + 1)):
+            with self.subTest(action=action):
+                with self.assertRaises(Refused) as caught:
+                    action(ch)
+                self.assertEqual(caught.exception.code, "CHALLENGE_ISSUER_CONSUMED")
+
+    def test_bounded_issuance_refuses_instead_of_forgetting(self):
+        issuer = challenge.ChallengeIssuer(max_pending=1)
+        issue(issuer)
+        with self.assertRaises(Refused) as caught:
+            issue(issuer, nonce_factory=other_nonce_factory)
+        self.assertEqual(caught.exception.code, "CHALLENGE_ISSUER_FULL")
+
+    def test_expired_issuances_are_pruned(self):
+        issuer = challenge.ChallengeIssuer(max_pending=1)
+        issue(issuer, now=NOW, ttl_seconds=1)
+        ch, _ = issue(issuer, now=NOW + 10, ttl_seconds=1,
+                      nonce_factory=other_nonce_factory)
+        self.assertEqual(issuer.check(ch), BINDING)
+
+    def test_non_challenge_is_refused(self):
+        issuer = challenge.ChallengeIssuer()
+        for value in (None, {"nonce": "a" * 64}):
+            for action in (issuer.check, issuer.consume):
+                with self.subTest(value=value, action=action):
+                    with self.assertRaises(Refused) as caught:
+                        action(value)
+                    self.assertEqual(caught.exception.code, "CHALLENGE_INVALID")
+
+
+class DurableIssuanceStoreTests(unittest.TestCase):
+    def test_a_restarted_issuer_recognizes_and_spends_a_stored_issuance(self):
+        store = MemoryIssuanceStore()
+        first = challenge.ChallengeIssuer(store=store)
+        ch, _ = issue(first)
+        second = challenge.ChallengeIssuer(store=store)
+        self.assertEqual(second.check(ch), BINDING)
+        self.assertEqual(second.consume(ch, now=NOW + 1), BINDING)
+        third = challenge.ChallengeIssuer(store=store)
+        with self.assertRaises(Refused) as caught:
+            third.consume(ch, now=NOW + 1)
+        self.assertEqual(caught.exception.code, "CHALLENGE_ISSUER_CONSUMED")
+
+    def test_issue_records_durably(self):
+        store = MemoryIssuanceStore()
+        ch, _ = issue(challenge.ChallengeIssuer(store=store))
+        self.assertEqual(len(store.record_calls), 1)
+        self.assertEqual(store.issued[ch.nonce].challenge, ch)
+
+    def test_a_conflicting_or_failing_record_refuses(self):
+        for store, code in (
+            (MemoryIssuanceStore(record_answer=False),
+             "CHALLENGE_ISSUER_CONFLICT"),
+            (MemoryIssuanceStore(record_answer=None),
+             "CHALLENGE_ISSUER_STORE_ERROR"),
+            (RaisingIssuanceStore(RuntimeError("boom")),
+             "CHALLENGE_ISSUER_STORE_ERROR"),
+        ):
+            with self.subTest(code=code):
+                with self.assertRaises(Refused) as caught:
+                    issue(challenge.ChallengeIssuer(store=store))
+                self.assertEqual(caught.exception.code, code)
+
+    def test_a_broken_lookup_refuses(self):
+        store = MemoryIssuanceStore()
+        ch, _ = issue(challenge.ChallengeIssuer(store=store))
+        broken = BrokenLookupStore()
+        broken.issued = store.issued
+        issuer = challenge.ChallengeIssuer(store=broken)
+        with self.assertRaises(Refused) as caught:
+            issuer.check(ch)
+        self.assertEqual(caught.exception.code, "CHALLENGE_ISSUER_STORE_ERROR")
+
+    def test_a_store_that_does_not_consume_refuses(self):
+        store = MemoryIssuanceStore()
+        issuer = challenge.ChallengeIssuer(store=store)
+        ch, _ = issue(issuer)
+        for answer, code in ((False, "CHALLENGE_ISSUER_CONSUMED"),
+                             (None, "CHALLENGE_ISSUER_STORE_ERROR")):
+            with self.subTest(answer=answer):
+                store.consume_answer = answer
+                with self.assertRaises(Refused) as caught:
+                    issuer.consume(ch, now=NOW + 1)
+                self.assertEqual(caught.exception.code, code)
+
+
+class VerifyForLaunchTests(unittest.TestCase):
+    def test_a_valid_synthetic_response_verifies_once(self):
+        ch, issuer = issue()
+        response = make_response(ch)
+        replay = MemoryReplayStore()
+        self.assertIs(
+            verify_launch(ch, response, issuer=issuer, replay_store=replay), True
+        )
+        self.assertEqual(replay.calls, [(ch.nonce, ch.expires_at, NOW + 1)])
+        with self.assertRaises(Refused) as caught:
+            issuer.check(ch)
+        self.assertEqual(caught.exception.code, "CHALLENGE_ISSUER_CONSUMED")
+
+    def test_tampered_response_nonce(self):
+        ch, issuer = issue()
+        response = make_response(ch)
+        object.__setattr__(response, "nonce", other_nonce_factory(32).hex())
+        with self.assertRaises(Refused) as caught:
+            verify_launch(ch, response, issuer=issuer)
+        self.assertEqual(caught.exception.code, "CHALLENGE_RESPONSE_INVALID")
+
+    def test_tampered_challenge_is_refused_by_the_issuer(self):
+        ch, issuer = issue()
+        response = make_response(ch)
+        object.__setattr__(ch, "issued_at", ch.issued_at + 1)
+        object.__setattr__(ch, "expires_at", ch.expires_at + 1)
+        with self.assertRaises(Refused) as caught:
+            verify_launch(ch, response, issuer=issuer)
+        self.assertEqual(caught.exception.code, "CHALLENGE_ISSUER_MISMATCH")
+
+    def test_tampered_proof(self):
+        ch, issuer = issue()
+        for proof in ("0" * 64, "NOT-HEX", None, 123):
+            with self.subTest(proof=proof):
+                response = make_response(ch)
+                object.__setattr__(response, "proof", proof)
+                with self.assertRaises(Refused) as caught:
+                    verify_launch(ch, response, issuer=issuer)
+                self.assertEqual(caught.exception.code, "CHALLENGE_RESPONSE_INVALID")
+
+    def test_wrong_secret(self):
+        ch, issuer = issue()
+        response = make_response(ch, secret=OTHER_SECRET)
+        with self.assertRaises(Refused) as caught:
+            verify_launch(ch, response, issuer=issuer)
+        self.assertEqual(caught.exception.code, "CHALLENGE_RESPONSE_INVALID")
+
+    def test_expired(self):
+        ch, issuer = issue()
+        response = make_response(ch)
+        for now in (ch.expires_at, ch.expires_at + 0.001):
+            with self.subTest(now=now):
+                with self.assertRaises(Refused) as caught:
+                    verify_launch(ch, response, issuer=issuer, now=now)
+                self.assertEqual(caught.exception.code, "CHALLENGE_EXPIRED")
+        self.assertEqual(issuer.check(ch), BINDING)
+
+    def test_not_yet_valid(self):
+        ch, issuer = issue()
+        response = make_response(ch)
+        with self.assertRaises(Refused) as caught:
+            verify_launch(ch, response, issuer=issuer, now=ch.issued_at - 0.001)
+        self.assertEqual(caught.exception.code, "CHALLENGE_NOT_YET_VALID")
+
+    def test_environment_mismatch(self):
+        ch, issuer = issue()
+        response = make_response(ch)
+        for environment_id in (OTHER_ENVIRONMENT, "", None):
+            with self.subTest(environment_id=environment_id):
+                with self.assertRaises(Refused) as caught:
+                    verify_launch(ch, response, issuer=issuer,
+                                  environment_id=environment_id)
+                self.assertEqual(
+                    caught.exception.code, "CHALLENGE_ENVIRONMENT_MISMATCH"
+                )
+
+    def test_unissued_or_foreign_challenge(self):
+        ch = make_challenge()
+        response = make_response(ch)
+        with self.assertRaises(Refused) as caught:
+            verify_launch(ch, response, issuer=challenge.ChallengeIssuer())
+        self.assertEqual(caught.exception.code, "CHALLENGE_ISSUER_UNKNOWN")
+        # A challenge issued by one verifier is unknown to another.
+        ch, _ = issue()
+        response = make_response(ch)
+        with self.assertRaises(Refused) as caught:
+            verify_launch(ch, response, issuer=challenge.ChallengeIssuer())
+        self.assertEqual(caught.exception.code, "CHALLENGE_ISSUER_UNKNOWN")
+
+    def test_replay_is_refused_by_the_issuer(self):
+        ch, issuer = issue()
+        response = make_response(ch)
+        verify_launch(ch, response, issuer=issuer)
+        with self.assertRaises(Refused) as caught:
+            verify_launch(ch, response, issuer=issuer)
+        self.assertEqual(caught.exception.code, "CHALLENGE_ISSUER_CONSUMED")
+
+    def test_replay_store_refuses_a_non_consumed_issuance(self):
+        store = MemoryIssuanceStore()
+        issuer = challenge.ChallengeIssuer(store=store)
+        ch, _ = issue(issuer)
+        response = make_response(ch)
+        replay = MemoryReplayStore()
+        verify_launch(ch, response, issuer=issuer, replay_store=replay)
+        # A restarted verifier still recognizes the issuance, but the durable
+        # nonce guard refuses the second use first.
+        restarted = challenge.ChallengeIssuer(store=store)
+        with self.assertRaises(Refused) as caught:
+            verify_launch(ch, response, issuer=restarted, replay_store=replay)
+        self.assertEqual(caught.exception.code, "CHALLENGE_REPLAYED")
+
+    def test_missing_secret(self):
+        ch, issuer = issue()
+        response = make_response(ch)
+
+        def raising(environment_id):
+            raise KeyError(environment_id)
+
+        for lookup in (lambda environment_id: None, raising, None, b"secret"):
+            with self.subTest(lookup=lookup):
+                with self.assertRaises(Refused) as caught:
+                    verify_launch(ch, response, issuer=issuer,
+                                  secret_lookup=lookup)
+                self.assertEqual(
+                    caught.exception.code, "CHALLENGE_SECRET_UNAVAILABLE"
+                )
+
+    def test_missing_or_failing_replay_store(self):
+        ch, issuer = issue()
+        response = make_response(ch)
+        for store in (
+            None,
+            object(),
+            MemoryReplayStore(answer=False),
+            MemoryReplayStore(answer=None),
+            RaisingReplayStore(RuntimeError("boom")),
+        ):
+            with self.subTest(store=store):
+                with self.assertRaises(Refused) as caught:
+                    verify_launch(ch, response, issuer=issuer, replay_store=store)
+                self.assertEqual(caught.exception.code, "CHALLENGE_REPLAYED")
+        # A refused replay never spends the issuance.
+        self.assertEqual(issuer.check(ch), BINDING)
+
+    def test_binding_is_required_and_strict(self):
+        ch, issuer = issue()
+        response = make_response(ch)
+        for value in (None, object(), {"slot": 2}):
+            with self.subTest(value=value):
+                with self.assertRaises(Refused) as caught:
+                    verify_launch(ch, response, issuer=issuer, binding=value)
+                self.assertEqual(caught.exception.code, "CHALLENGE_BINDING_INVALID")
+
+    def test_unbound_issuance_is_refused(self):
+        ch, issuer = issue(binding=None)
+        response = make_response(ch)
+        with self.assertRaises(Refused) as caught:
+            verify_launch(ch, response, issuer=issuer)
+        self.assertEqual(caught.exception.code, "CHALLENGE_BINDING_UNBOUND")
+
+    def test_every_bound_field_must_match(self):
+        ch, issuer = issue()
+        response = make_response(ch)
+        for other in (
+            make_binding(slot=3),
+            make_binding(entry=0xE001),
+            make_binding(run_id="run-2"),
+            make_binding(rom_sha256="c" * 64),
+            make_binding(bram_image_sha256="d" * 64),
+            make_binding(environment_id=OTHER_ENVIRONMENT),
+        ):
+            with self.subTest(other=other):
+                with self.assertRaises(Refused) as caught:
+                    verify_launch(ch, response, issuer=issuer, binding=other)
+                self.assertEqual(
+                    caught.exception.code, "CHALLENGE_BINDING_MISMATCH"
+                )
+
+    def test_invalid_issuer(self):
+        ch, issuer = issue()
+        response = make_response(ch)
+        for value in (None, object()):
+            with self.subTest(value=value):
+                with self.assertRaises(Refused) as caught:
+                    challenge.verify_for_launch(
+                        ch, response, binding=BINDING,
+                        environment_id=ENVIRONMENT,
+                        secret_lookup=secret_lookup, now=NOW + 1,
+                        replay_store=MemoryReplayStore(), issuer=value)
+                self.assertEqual(caught.exception.code, "CHALLENGE_ISSUER_INVALID")
+
+    def test_malformed_inputs(self):
+        ch, issuer = issue()
+        response = make_response(ch)
+        with self.assertRaises(Refused) as caught:
+            verify_launch({"nonce": ch.nonce}, response, issuer=issuer)
+        self.assertEqual(caught.exception.code, "CHALLENGE_INVALID")
+        for bad in (None, {"proof": "0" * 64}, ch):
+            with self.subTest(response=bad):
+                with self.assertRaises(Refused) as caught:
+                    verify_launch(ch, bad, issuer=issuer)
+                self.assertEqual(
+                    caught.exception.code, "CHALLENGE_RESPONSE_INVALID"
+                )
+
+    def test_non_finite_clock(self):
+        ch, issuer = issue()
+        response = make_response(ch)
+        for now in (float("nan"), float("inf"), "1000", None):
+            with self.subTest(now=now):
+                with self.assertRaises(Refused) as caught:
+                    verify_launch(ch, response, issuer=issuer, now=now)
+                self.assertEqual(caught.exception.code, "CHALLENGE_INVALID")
+
+    def test_success_does_not_authorize_a_run(self):
+        ch, issuer = issue()
+        response = make_response(ch)
+        self.assertIs(verify_launch(ch, response, issuer=issuer), True)
+        # The Owner approval stays a separate, independent gate.
+        with self.assertRaises(Refused) as caught:
+            authority.UnconfiguredAuthority().verify(BINDING)
+        self.assertEqual(
+            caught.exception.code, authority.TRUSTED_APPROVAL_UNAVAILABLE
+        )
 
 
 if __name__ == "__main__":
