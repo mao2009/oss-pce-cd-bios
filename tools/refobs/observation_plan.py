@@ -33,9 +33,10 @@ PRECONDITION_CODES = (
     "SLOT_4A_ADAPTER_AVAILABLE",
 )
 
-#: Only an executed RTS identified by the runtime can be proven. RTI and
-#: IRQ/NMI entry are not distinguished from "no proof" and stay UNKNOWN.
+#: Return kinds an observation can evidence. A proven return whose kind the
+#: producer did not record stays UNKNOWN: RTS is never assumed.
 RETURN_PROVEN_RTS = "RTS"
+RETURN_PROVEN_RTI = "RTI"
 RETURN_UNKNOWN = "UNKNOWN"
 
 #: Fixed keys of :func:`capture_state`.
@@ -365,29 +366,44 @@ def observation_artifact(outcome):
         "ram_changed_regions": ram_regions,
         "bram_changed_entries": bram_entries,
         "return_kind": return_kind,
-        "return_proven": return_kind == RETURN_PROVEN_RTS,
+        "return_proven": return_is_proven(outcome),
     }
     return {key: artifact[key] for key in ARTIFACT_KEYS}
 
 
-def return_evidence(observation):
-    """Classify return evidence as ``RTS`` only when it is already proven.
+def return_is_proven(observation):
+    """True only when the observation itself proves an executed return.
 
-    An executed RTS is the only return this project has ever proven. RTI and
-    IRQ/NMI entry are not distinguished from "no proof" because an
-    :class:`~refobs.contract.Observation` carries no opcode trace; both stay
-    ``UNKNOWN``. A correlated return is never upgraded to a proven one.
+    This is the separate fact "a return was proven". It is decided without
+    looking at the kind, so an unknown kind never erases the proof and a kind
+    token never manufactures one.
     """
     if not isinstance(observation, Observation):
-        return RETURN_UNKNOWN
+        return False
     if observation.abort is not None:
-        return RETURN_UNKNOWN
+        return False
     if not isinstance(observation.exit, EntryState):
         # A malformed exit record is not termination evidence: only a real
-        # EntryState can prove a return, so a non-EntryState value stays UNKNOWN.
-        return RETURN_UNKNOWN
+        # EntryState can prove a return, so a non-EntryState value stays unproven.
+        return False
     if observation.returned is not True:
+        return False
+    return observation.return_proven is True
+
+
+def return_evidence(observation):
+    """Classify the kind of a proven return, or ``UNKNOWN``.
+
+    The kind comes only from the observation's recorded ``return_kind``: an
+    executed RTS and an executed RTI are both provable, and an unrecorded kind
+    stays ``UNKNOWN`` instead of defaulting to RTS. A correlated, aborted or
+    malformed return is never upgraded to a proven one.
+    """
+    if not return_is_proven(observation):
         return RETURN_UNKNOWN
-    if observation.return_proven is not True:
-        return RETURN_UNKNOWN
-    return RETURN_PROVEN_RTS
+    kind = observation.return_kind
+    if kind == RETURN_PROVEN_RTS:
+        return RETURN_PROVEN_RTS
+    if kind == RETURN_PROVEN_RTI:
+        return RETURN_PROVEN_RTI
+    return RETURN_UNKNOWN

@@ -19,6 +19,10 @@ use a fake policy; they must not import another lane's module.
 from dataclasses import dataclass
 from typing import Any, Mapping, Protocol, runtime_checkable
 
+#: Return-instruction kinds an observation may carry. A producer that cannot
+#: tell the kind leaves ``Observation.return_kind`` unset instead of guessing.
+RETURN_KINDS = ("RTS", "RTI")
+
 
 class Refused(Exception):
     """Fail-closed refusal carrying a fixed, sanitized reason code.
@@ -108,6 +112,11 @@ class Observation:
     expected continuation). ``return_proven`` may be true only when an executed
     RTS (or equivalent return instruction) was actually identified. A correlated
     return is never reported as a proven one.
+
+    ``return_kind`` names the proven return instruction (``RTS`` or ``RTI``) when
+    the producer knows it. It is ``None`` otherwise, including for a producer
+    that proves only that *some* return executed: the kind is never guessed from
+    ``return_proven``.
     """
 
     entry: EntryState
@@ -119,6 +128,11 @@ class Observation:
     returned: bool
     return_proven: bool
     abort: str | None
+    return_kind: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.return_kind is not None and self.return_kind not in RETURN_KINDS:
+            raise ValueError("return_kind must be None, RTS or RTI")
 
 
 @runtime_checkable

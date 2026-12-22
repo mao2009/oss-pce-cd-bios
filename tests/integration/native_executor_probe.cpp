@@ -237,7 +237,8 @@ bool parse_options(int argc, char** argv, Options& options)
         return false;
     options.mode = argv[7];
     if (options.mode != "run" && options.mode != "outside" &&
-        options.mode != "spin" && options.mode != "halt")
+        options.mode != "spin" && options.mode != "halt" &&
+        options.mode != "irq" && options.mode != "rti")
         return false;
     // Fixed for the slot-$1E environment: the zero page and stack live in page 1.
     if (options.allow_start != 0x2000UL || options.allow_end != 0x4000UL)
@@ -308,6 +309,24 @@ int main(int argc, char** argv)
             0x8D, 0x51, 0x3E,       // STA $3E51 (allowed page-1 RAM)
             0x60};                  // RTS
         code.assign(program, program + sizeof(program));
+    } else if (options.mode == "irq") {
+        // The IRQ1 line is asserted below. CLI clears I, and the interrupt is
+        // taken by the core after the following NOP, pushing PC/P and jumping
+        // through the $FFF8 vector (installed into the synthetic ROM image).
+        const u8 program[] = {
+            0x58,                   // CLI
+            0xEA,                   // NOP: IRQ taken after this instruction
+            0x80, 0xFE};            // BRA * (post-return target)
+        code.assign(program, program + sizeof(program));
+    } else if (options.mode == "rti") {
+        // Push a synthetic interrupt frame (high, low, P) so RTI pops three
+        // bytes and restores S=$FF, then returns to the BRA * below.
+        const u8 program[] = {
+            0xA9, 0x3E, 0x48,       // LDA #$3E ; PHA
+            0xA9, 0x50, 0x48,       // LDA #$50 ; PHA
+            0xA9, 0x04, 0x48,       // LDA #$04 ; PHA
+            0x40};                  // RTI -> $3E50, S=$FF, P=$04
+        code.assign(program, program + sizeof(program));
     } else if (options.mode == "outside") {
         const u8 program[] = {
             0xA9, 0x33,             // LDA #$33
@@ -325,6 +344,12 @@ int main(int argc, char** argv)
     u8* wram = o.memory->GetWorkingRAM();
     for (size_t i = 0; i < code.size(); ++i)
         wram[kStubIndex + i] = code[i];
+    if (options.mode == "irq")
+        wram[kStubIndex + 0x80] = 0x40;  // RTI handler at $3E80
+    if (options.mode == "rti") {
+        wram[kStubIndex + 0x50] = 0x80;  // BRA * at the RTI target $3E50
+        wram[kStubIndex + 0x51] = 0xFE;
+    }
 
     // Per-bank write protection: deny by default, allow only allowlist pages.
     bool* map_write = o.memory->GetMemoryMapWrite();
@@ -343,6 +368,20 @@ int main(int argc, char** argv)
                               /*read=*/false, /*write=*/true, /*execute=*/false))
         return 7;
 
+    if (options.mode == "irq") {
+        // Install the IRQ1 vector into the mapped synthetic ROM bank. This is
+        // host-side test setup (a direct bank-buffer write, like the WRAM guest
+        // code above); the guest never writes ROM and the memory-map write
+        // protection is unchanged.
+        u8* vector_bank = o.memory->GetMemoryMap()[o.memory->GetMpr(7)];
+        if (!vector_bank)
+            return 7;
+        const unsigned handler = (unsigned)(kGuestBase + 0x80);
+        // CPU $FFF8 is offset $1FF8 of the bank mapped at page 7.
+        vector_bank[0x1FF8] = (u8)(handler & 0xFF);
+        vector_bank[0x1FF9] = (u8)(handler >> 8);
+    }
+
     // Pin the guest CPU context.
     o.st->PC->SetValue((u16)kGuestBase);
     o.st->S->SetValue(0xFF);
@@ -350,6 +389,8 @@ int main(int argc, char** argv)
     o.st->X->SetValue(0);
     o.st->Y->SetValue(0);
     o.st->P->SetValue(0x04);  // I=1 (mask IRQs), D=0, T=0, B=0
+    if (options.mode == "irq")
+        o.cpu->AssertIRQ1(true);  // held until the entry is observed
 
     u8 initial_mpr[8];
     for (int i = 0; i < 8; ++i)
@@ -389,9 +430,10 @@ int main(int argc, char** argv)
     bool hardware_page_reachable = false;
     bool return_proven = false;
     long return_pc = -1;
-    long rts_target = -1;
-    bool rts_seen = false;
-    unsigned long rts_index = 0;
+    long return_target = -1;
+    bool return_seen = false;
+    bool return_is_rti = false;
+    unsigned long return_index = 0;
 
     while (true) {
         // The budget is charged before the instruction: once the executed
@@ -403,6 +445,7 @@ int main(int argc, char** argv)
         }
         u16 pc = o.st->PC->GetValue();
         u8 sp = o.st->S->GetValue();
+        u8 p_in = o.st->P->GetValue();
         u8 opcode = 0;
         if (!o.memory->TryPeek(pc, &opcode)) {
             status = "rejected";
@@ -417,6 +460,9 @@ int main(int argc, char** argv)
         if (record && record->has_operand_address)
             operand_addr = (long)record->operand_address;
 
+        long rts_target = -1;
+        long rti_target = -1;
+        long p_popped = -1;
         if (opcode == 0x60) {
             u8 lo = 0, hi = 0;
             if (!o.memory->TryPeek((u16)(((sp + 1) & 0xFF) + 0x2100), &lo) ||
@@ -426,6 +472,17 @@ int main(int argc, char** argv)
                 break;
             }
             rts_target = (long)((u16)((hi << 8) | lo) + 1);
+        } else if (opcode == 0x40) {
+            u8 popped = 0, lo = 0, hi = 0;
+            if (!o.memory->TryPeek((u16)(((sp + 1) & 0xFF) + 0x2100), &popped) ||
+                !o.memory->TryPeek((u16)(((sp + 2) & 0xFF) + 0x2100), &lo) ||
+                !o.memory->TryPeek((u16)(((sp + 3) & 0xFF) + 0x2100), &hi)) {
+                status = "rejected";
+                reason = "rti_stack_unreadable";
+                break;
+            }
+            p_popped = popped;
+            rti_target = (long)((u16)((hi << 8) | lo));
         }
 
         unsigned long long cycles_before = o.core.GetMasterClockCycles();
@@ -486,18 +543,64 @@ int main(int argc, char** argv)
         if (opcode == 0x73 || opcode == 0xC3 || opcode == 0xD3 ||
             opcode == 0xE3 || opcode == 0xF3) {
             // TII/TDD/TIN/TIA/TAI: not attributable to individual stores.
+            // The kind stays "block" even when the operand address is
+            // unknown, so the adapter refuses it as a block transfer rather
+            // than as a generic unattributed write.
             Write w;
             w.addr = operand_addr;
             w.width = operand_addr >= 0 ? 1 : -1;
             w.value = -1;
-            w.kind = operand_addr >= 0 ? "block" : "unattributed";
+            w.kind = "block";
             writes.push_back(w);
         }
 
         bool rts = (opcode == 0x60);
-        if (rts) {
-            rts_seen = true;
-            rts_index = executed;
+        bool rti = (opcode == 0x40);
+        if (rts || rti) {
+            return_seen = true;
+            return_index = executed;
+            return_is_rti = rti;
+            return_target = rti ? rti_target : rts_target;
+        }
+
+        // Interrupt entry is the three-byte push (PC high/low, P) the core
+        // performs after an instruction, with I ending set. The pushed frame
+        // is read back from the stack page; the vector is identified by
+        // matching the new PC against the vector table entries.
+        u8 sp_out = o.st->S->GetValue();
+        u8 p_out = o.st->P->GetValue();
+        u16 pc_out = o.st->PC->GetValue();
+        bool irq_taken = (((sp - sp_out) & 0xFF) == 3) && ((p_out & FLAG_INTERRUPT) != 0);
+        long irq_vector = -1;
+        long irq_pc = -1;
+        long irq_p = -1;
+        if (irq_taken) {
+            u8 hi = 0, lo = 0, pushed_p = 0;
+            if (!o.memory->TryPeek((u16)(0x2100 | sp), &hi) ||
+                !o.memory->TryPeek((u16)(0x2100 | ((sp - 1) & 0xFF)), &lo) ||
+                !o.memory->TryPeek((u16)(0x2100 | ((sp - 2) & 0xFF)), &pushed_p)) {
+                status = "rejected";
+                reason = "irq_frame_unreadable";
+                break;
+            }
+            irq_pc = (long)((u16)((hi << 8) | lo));
+            irq_p = pushed_p;
+            const u16 vectors[] = {0xFFF6, 0xFFF8, 0xFFFA, 0xFFFE};
+            int matches = 0;
+            for (u16 vector : vectors) {
+                u8 vlo = 0, vhi = 0;
+                if (!o.memory->TryPeek(vector, &vlo) ||
+                    !o.memory->TryPeek((u16)(vector + 1), &vhi))
+                    continue;
+                if (((u16)((vhi << 8) | vlo)) == pc_out) {
+                    ++matches;
+                    irq_vector = vector;
+                }
+            }
+            if (matches != 1)
+                irq_vector = -1;  // ambiguous or unknown: report no vector
+            if (options.mode == "irq")
+                o.cpu->AssertIRQ1(false);  // one entry only; no re-entry after RTI
         }
 
         bool changed = false;
@@ -520,6 +623,23 @@ int main(int argc, char** argv)
         rec += ",\"rts\":";
         rec += rts ? "true" : "false";
         rec += ",\"rts_target\":" + number_or_null(rts ? rts_target : -1);
+        rec += ",\"rti\":";
+        rec += rti ? "true" : "false";
+        rec += ",\"rti_target\":" + number_or_null(rti ? rti_target : -1);
+        rec += ",\"p_popped\":" + number_or_null(rti ? p_popped : -1);
+        rec += ",\"irq\":";
+        if (irq_taken) {
+            rec += "{\"vector\":" + number_or_null(irq_vector);
+            rec += ",\"pc\":" + std::to_string(irq_pc);
+            rec += ",\"pc_to\":" + std::to_string((unsigned)pc_out);
+            rec += ",\"sp_in\":" + std::to_string((unsigned)sp);
+            rec += ",\"sp\":" + std::to_string((unsigned)sp_out);
+            rec += ",\"p_in\":" + std::to_string((unsigned)p_in);
+            rec += ",\"p\":" + std::to_string((unsigned)p_out);
+            rec += ",\"p_pushed\":" + std::to_string(irq_p) + "}";
+        } else {
+            rec += "null";
+        }
         rec += ",\"mpr_changed\":";
         rec += changed ? "true" : "false";
         rec += ",\"writes\":[";
@@ -571,14 +691,15 @@ int main(int argc, char** argv)
             reason = "write_outside_allowlist";
             break;
         }
-        if (rts_seen && executed > rts_index) {
-            // One instruction executed after the RTS: its PC must be the target.
-            if ((long)o.st->PC->GetValue() == rts_target) {
+        if (return_seen && executed > return_index) {
+            // One instruction executed after the return: its PC must be the
+            // stack-derived target (the post-return instruction is a self-loop).
+            if ((long)o.st->PC->GetValue() == return_target) {
                 return_proven = true;
-                return_pc = rts_target;
+                return_pc = return_target;
             } else {
                 status = "rejected";
-                reason = "rts_target_mismatch";
+                reason = return_is_rti ? "rti_target_mismatch" : "rts_target_mismatch";
             }
             break;
         }
@@ -593,7 +714,8 @@ int main(int argc, char** argv)
         status = "budget_exhausted";
         reason = "instruction_budget";
     }
-    if (options.mode == "run" && !return_proven && std::strcmp(status, "ok") == 0) {
+    if ((options.mode == "run" || options.mode == "irq" || options.mode == "rti") &&
+        !return_proven && std::strcmp(status, "ok") == 0) {
         status = "rejected";
         reason = "return_not_proven";
     }

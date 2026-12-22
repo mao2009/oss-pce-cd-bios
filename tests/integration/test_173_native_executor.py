@@ -70,6 +70,7 @@ class NativeExecutorRealCore(unittest.TestCase):
         self.assertIsNone(observation.abort)
         self.assertTrue(observation.returned)
         self.assertTrue(observation.return_proven)
+        self.assertEqual(observation.return_kind, ne.RETURN_PROOF_RTS)
         self.assertGreater(observation.instructions, 0)
         self.assertIn(0x3E50, observation.ram_delta)
         self.assertIn(0x3E51, observation.ram_delta)
@@ -81,6 +82,35 @@ class NativeExecutorRealCore(unittest.TestCase):
         self.assertEqual(observation.abort, ne.ABORT_RETURN_NOT_PROVEN)
         self.assertFalse(observation.returned)
         self.assertFalse(observation.return_proven)
+        self.assertIsNone(observation.return_kind)
+
+    def test_rti_return_is_proven_like_rts(self):
+        # The guest pushes a synthetic interrupt frame and executes RTI, so the
+        # return proof must recognize a three-byte pop (not the RTS two).
+        run = self.executor(mode="rti", budget=16).run()
+        self.assertEqual(run.return_proof_kind, ne.RETURN_PROOF_RTI)
+        observation = run.to_observation(entry_state(run.start))
+        self.assertIsNone(observation.abort)
+        self.assertTrue(observation.returned)
+        self.assertTrue(observation.return_proven)
+        self.assertEqual(observation.return_kind, ne.RETURN_PROOF_RTI)
+
+    def test_irq_entry_is_captured_and_matched_by_its_rti(self):
+        # One IRQ entry, its handler's RTI and the interrupted BRA * are all
+        # required for the proof; an entry without the matching RTI is refused
+        # by the adapter (host tests cover that forged stream).
+        run = self.executor(mode="irq", budget=16).run()
+        entries = [record.irq for record in run.records if record.irq is not None]
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0].vector, 0xFFF8)
+        self.assertEqual(run.return_proof_kind, ne.RETURN_PROOF_RTI)
+        observation = run.to_observation(entry_state(run.start))
+        self.assertTrue(observation.return_proven)
+        # The IRQ takes with I clear and RTI restores that unmasked state. This
+        # test covers the probe/proof side only: the observation boundary
+        # (recheck_native_observation) would refuse this exit with
+        # IRQ_UNMASKED_AFTER_RUN, which the envelope test path covers.
+        self.assertFalse(observation.exit.p & 0x04)
 
     def test_over_budget(self):
         with self.assertRaisesRegex(ne.NativeRecordError, "budget"):

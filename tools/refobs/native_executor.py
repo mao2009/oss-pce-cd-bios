@@ -17,9 +17,11 @@ Design rules:
   set. Unknown keys, duplicate JSON keys, wrong types (``bool`` is never an
   ``int``), out-of-range values and non-contiguous sequence numbers are refused.
 - **No self-claimed success.** A ``return_proven`` claim is accepted only when
-  the record stream corroborates it: exactly one executed RTS record, a
-  following record at the stack-derived target with the expected stack pointer,
-  and an END record agreeing on that target. ``returned`` stays correlation.
+  the record stream corroborates it: exactly one executed return instruction
+  (RTS or RTI), a following record at the stack-derived target with the
+  expected stack pointer, and an END record agreeing on that target. An IRQ
+  entry is captured explicitly and must be matched by a corroborated RTI;
+  an unmatched entry is never success. ``returned`` stays correlation.
 - **Bounded.** The probe enforces its own instruction budget and output cap; the
   adapter re-checks both and refuses truncated or over-budget output instead of
   returning a partial observation.
@@ -106,11 +108,11 @@ SUPPORTED_ENTRY_P = 0x04
 # ITIMER_REAL after normalizing the inherited SIGALRM disposition.
 DEADLINE_ENV = "REFORS_DEADLINE_NS"
 
-# Return-instruction evidence. Only an executed RTS is proven; RTI and
-# IRQ/NMI entry stay UNKNOWN and are refused by the return-proof check.
+# Return-instruction evidence. RTS and RTI are provable; an IRQ entry without
+# a matching, corroborated RTI stays UNKNOWN and is refused.
 RETURN_PROOF_RTS = "RTS"
+RETURN_PROOF_RTI = "RTI"
 RETURN_PROOF_UNKNOWN = "UNKNOWN"
-UNPROVEN_RETURN_OPCODES = frozenset({0x40})  # RTI
 
 # The probe's documented terminal exit codes (native_executor_probe.cpp): 6
 # after an END with status ``budget_exhausted``, 7 after ``output_cap``. Any
@@ -148,6 +150,9 @@ _CAP_KEYS = frozenset({"schema", "instruction_step", "write_trace", "return_proo
 _START_KEYS = frozenset({"pc", "sp", "a", "x", "y", "p", "mpr"})
 _REC_KEYS = frozenset({"seq", "pc", "sp", "sp_in", "a", "x", "y", "p", "mpr", "cycles", "opcode",
                       "rts", "rts_target", "mpr_changed", "writes"})
+# Later probe revisions add these; older streams without them stay valid.
+_REC_OPTIONAL = {"rti": False, "rti_target": None, "p_popped": None, "irq": None}
+_IRQ_KEYS = frozenset({"vector", "pc", "pc_to", "sp_in", "sp", "p_in", "p", "p_pushed"})
 _WRITE_KEYS = frozenset({"addr", "width", "value", "kind"})
 _END_KEYS = frozenset({"status", "reason", "instructions", "cycles", "return_proven",
                       "return_pc", "writes", "allow_start", "allow_end",
@@ -207,6 +212,20 @@ class WriteRecord:
 
 
 @dataclass(frozen=True)
+class IrqRecord:
+    """An interrupt entry observed after one instruction (IRQ/BRK)."""
+
+    vector: int | None
+    pc: int
+    pc_to: int
+    sp_in: int
+    sp: int
+    p_in: int
+    p: int
+    p_pushed: int
+
+
+@dataclass(frozen=True)
 class InstructionRecord:
     seq: int
     pc: int
@@ -223,6 +242,10 @@ class InstructionRecord:
     rts_target: int | None
     mpr_changed: bool
     writes: tuple
+    rti: bool = False
+    rti_target: int | None = None
+    p_popped: int | None = None
+    irq: IrqRecord | None = None
 
 
 @dataclass(frozen=True)
@@ -259,11 +282,21 @@ class NativeRun:
 
     @property
     def return_proof_kind(self):
-        """``RTS`` only when an executed RTS is present; RTI/IRQ entry is UNKNOWN."""
-        if any(record.rts for record in self.records):
+        """The kind of the observed return instruction, or ``UNKNOWN``.
+
+        A stream with both an RTS and an RTI is ambiguous and reports
+        ``UNKNOWN``; the corroboration step refuses it as well.
+        """
+        kinds = set()
+        for record in self.records:
+            if record.rts:
+                kinds.add(RETURN_PROOF_RTS)
+            if record.rti:
+                kinds.add(RETURN_PROOF_RTI)
+        if kinds == {RETURN_PROOF_RTS}:
             return RETURN_PROOF_RTS
-        if any(record.opcode in UNPROVEN_RETURN_OPCODES for record in self.records):
-            return RETURN_PROOF_UNKNOWN
+        if kinds == {RETURN_PROOF_RTI}:
+            return RETURN_PROOF_RTI
         return RETURN_PROOF_UNKNOWN
 
     def charge(self, charge):
@@ -309,21 +342,21 @@ class NativeRun:
         returned = False
         exit_state = None
         if abort is None:
-            return_proven = self._corroborated_return()
+            return_record = self._corroborated_return()
+            return_proven = return_record is not None
             returned = self.end.return_pc is not None and self.records[-1].pc == self.end.return_pc
             if not return_proven:
                 abort = ABORT_RETURN_NOT_PROVEN
             else:
-                rts = next(record for record in self.records if record.rts)
                 exit_state = EntryState(
                     slot=entry.slot,
                     entry=entry.entry,
-                    a=rts.a,
-                    x=rts.x,
-                    y=rts.y,
-                    p=rts.p,
-                    sp=rts.sp,
-                    mpr=tuple(rts.mpr),
+                    a=return_record.a,
+                    x=return_record.x,
+                    y=return_record.y,
+                    p=return_record.p,
+                    sp=return_record.sp,
+                    mpr=tuple(return_record.mpr),
                 )
         if abort is not None:
             returned = False
@@ -355,6 +388,11 @@ class NativeRun:
             returned = False
             return_proven = False
             exit_state = None
+        return_kind = None
+        if return_proven:
+            # The corroborated return record is exactly one RTS or one RTI, so
+            # the kind is known here instead of being inferred downstream.
+            return_kind = RETURN_PROOF_RTS if return_record.rts else RETURN_PROOF_RTI
         return Observation(
             entry=entry,
             exit=exit_state,
@@ -365,6 +403,7 @@ class NativeRun:
             returned=returned,
             return_proven=return_proven,
             abort=abort,
+            return_kind=return_kind,
         )
 
     def _policy_abort(self):
@@ -398,35 +437,95 @@ class NativeRun:
         return None
 
     def _corroborated_return(self):
+        """Return the one corroborated return record, or None.
+
+        RTS pops two bytes; RTI pops three (P and PC). Both need the same
+        corroboration, and an interrupt entry additionally needs the RTI that
+        returns from it.
+        """
         if not self.end.return_proven:
-            return False
-        rts_records = [index for index, record in enumerate(self.records) if record.rts]
-        if len(rts_records) != 1:
-            raise NativeRecordError("RETURN_PROOF_UNCORROBORATED: expected exactly one RTS")
-        index = rts_records[0]
-        rts = self.records[index]
+            return None
+        returns = [index for index, record in enumerate(self.records)
+                   if record.rts or record.rti]
+        if len(returns) != 1:
+            raise NativeRecordError(
+                "RETURN_PROOF_UNCORROBORATED: expected exactly one return instruction")
+        index = returns[0]
+        record = self.records[index]
+        if record.rts:
+            kind = RETURN_PROOF_RTS
+            pop_size = 2
+            target = record.rts_target
+        else:
+            kind = RETURN_PROOF_RTI
+            pop_size = 3
+            target = record.rti_target
         if index + 1 >= len(self.records):
-            raise NativeRecordError("RETURN_PROOF_UNCORROBORATED: no post-RTS record")
+            raise NativeRecordError(
+                f"RETURN_PROOF_UNCORROBORATED: no post-{kind} record")
         following = self.records[index + 1]
         if index != len(self.records) - 2 or following is not self.records[-1]:
-            # The probe executes exactly one instruction after the RTS and then
-            # stops. Later instructions would make the proof a partial-run claim.
-            raise NativeRecordError("RETURN_PROOF_UNCORROBORATED: records continue after the RTS")
-        if rts.rts_target is None:
-            raise NativeRecordError("RETURN_PROOF_UNCORROBORATED: RTS without a target")
-        if following.pc != rts.rts_target:
-            raise NativeRecordError("RETURN_PROOF_UNCORROBORATED: next PC is not the RTS target")
-        if rts.sp != ((rts.sp_in + 2) & 0xFF):
-            raise NativeRecordError("RETURN_PROOF_UNCORROBORATED: RTS did not pop two bytes")
-        if rts.sp != self.start.sp:
-            raise NativeRecordError("RETURN_PROOF_UNCORROBORATED: RTS did not restore the entry stack")
-        if following.sp_in != rts.sp:
-            raise NativeRecordError("RETURN_PROOF_UNCORROBORATED: next record did not start at the post-RTS stack pointer")
-        if self.end.return_pc != rts.rts_target:
+            # The probe executes exactly one instruction after the return and
+            # then stops. Later instructions would make the proof a partial-run claim.
+            raise NativeRecordError(
+                f"RETURN_PROOF_UNCORROBORATED: records continue after the {kind}")
+        if target is None:
+            raise NativeRecordError(
+                f"RETURN_PROOF_UNCORROBORATED: {kind} without a target")
+        if following.pc != target:
+            raise NativeRecordError(
+                f"RETURN_PROOF_UNCORROBORATED: next PC is not the {kind} target")
+        if record.sp != ((record.sp_in + pop_size) & 0xFF):
+            raise NativeRecordError(
+                f"RETURN_PROOF_UNCORROBORATED: {kind} did not pop {pop_size} bytes")
+        if record.sp != self.start.sp:
+            raise NativeRecordError(
+                f"RETURN_PROOF_UNCORROBORATED: {kind} did not restore the entry stack")
+        if following.sp_in != record.sp:
+            raise NativeRecordError(
+                "RETURN_PROOF_UNCORROBORATED: next record did not start at the "
+                f"post-{kind} stack pointer")
+        if self.end.return_pc != target:
             raise NativeRecordError("RETURN_PROOF_UNCORROBORATED: END target disagrees")
-        if rts.rts != (rts.opcode == 0x60):
-            raise NativeRecordError("RETURN_PROOF_UNCORROBORATED: RTS flag disagrees with the opcode")
-        return True
+        # An abnormal END status is refused by the caller: either a mapped
+        # policy abort is present, or the status is refused as unmapped.
+        if record.rts != (record.opcode == 0x60):
+            raise NativeRecordError(
+                "RETURN_PROOF_UNCORROBORATED: RTS flag disagrees with the opcode")
+        if record.rti and record.opcode != 0x40:
+            raise NativeRecordError(
+                "RETURN_PROOF_UNCORROBORATED: RTI flag disagrees with the opcode")
+        self._check_irq_return(record, index)
+        return record
+
+    def _check_irq_return(self, record, index):
+        """An observed interrupt entry must be the one this RTI returns from."""
+        entries = [position for position, item in enumerate(self.records)
+                   if item.irq is not None]
+        if not entries:
+            return
+        if len(entries) != 1:
+            raise NativeRecordError(
+                "IRQ_UNCORROBORATED: expected exactly one interrupt entry")
+        position = entries[0]
+        irq = self.records[position].irq
+        if not record.rti:
+            raise NativeRecordError("IRQ_UNCORROBORATED: interrupt entry without an RTI")
+        if position >= index:
+            raise NativeRecordError("IRQ_UNCORROBORATED: interrupt entry after the return")
+        handler = self.records[position + 1]
+        if handler.pc != irq.pc_to or handler.sp_in != irq.sp:
+            raise NativeRecordError(
+                "IRQ_UNCORROBORATED: next record is not the vector handler entry")
+        if record.sp_in != irq.sp:
+            raise NativeRecordError(
+                "IRQ_UNCORROBORATED: RTI did not start at the interrupt stack pointer")
+        if record.rti_target != irq.pc:
+            raise NativeRecordError(
+                "IRQ_UNCORROBORATED: RTI target is not the interrupted PC")
+        if record.sp != irq.sp_in:
+            raise NativeRecordError(
+                "IRQ_UNCORROBORATED: RTI did not restore the pre-interrupt stack")
 
 
 def _no_duplicate_keys(pairs):
@@ -438,7 +537,12 @@ def _no_duplicate_keys(pairs):
     return result
 
 
-def _object(payload, keys, label):
+def _object(payload, keys, label, optional=None):
+    """Strictly parse one JSON object with an exact key set.
+
+    ``optional`` maps later-added keys to their default: they may be absent
+    (older probe revisions) but no other key is ever accepted.
+    """
     try:
         value = json.loads(payload, object_pairs_hook=_no_duplicate_keys)
     except NativeRecordError:
@@ -449,10 +553,14 @@ def _object(payload, keys, label):
         raise NativeRecordError(f"{label}: invalid JSON") from error
     if type(value) is not dict:
         raise NativeRecordError(f"{label}: not a JSON object")
-    if set(value) != keys:
+    optional = optional or {}
+    allowed = keys | set(optional)
+    if not keys <= set(value) or not set(value) <= allowed:
         missing = sorted(keys - set(value))
-        extra = sorted(set(value) - keys)
+        extra = sorted(set(value) - allowed)
         raise NativeRecordError(f"{label}: wrong key set (missing {missing}, extra {extra})")
+    for key, default in optional.items():
+        value.setdefault(key, default)
     return value
 
 
@@ -495,9 +603,14 @@ def _read_write(value, label):
     elif kind == "attempted":
         if addr is None or width is None or stored is not None:
             raise NativeRecordError(f"{label}: an attempted write needs addr, width and no value")
-    elif kind == "vdc" or kind == "block":
+    elif kind == "vdc":
         if addr is None or width is None or stored is not None:
-            raise NativeRecordError(f"{label}: a {kind} write needs addr, width and no value")
+            raise NativeRecordError(f"{label}: a vdc write needs addr, width and no value")
+    elif kind == "block":
+        # A block transfer is refused by kind alone, so it stays attributable
+        # even when the operand address or width is unknown.
+        if stored is not None:
+            raise NativeRecordError(f"{label}: a block write carries no value")
     else:
         if addr is not None or width is not None or stored is not None:
             raise NativeRecordError(f"{label}: an unattributed write must carry no address")
@@ -516,6 +629,30 @@ def _read_start(value):
     )
 
 
+def _read_irq(value, seq, record_sp_in, record_sp, record_p):
+    if type(value) is not dict or set(value) != _IRQ_KEYS:
+        raise NativeRecordError(f"REC {seq}: IRQ entry has the wrong key set")
+    vector = value["vector"]
+    if vector is not None:
+        _int(vector, f"REC {seq} IRQ vector", 0, 0xFFFF)
+    pc = _int(value["pc"], f"REC {seq} IRQ pc", 0, 0xFFFF)
+    pc_to = _int(value["pc_to"], f"REC {seq} IRQ pc_to", 0, 0xFFFF)
+    sp_in = _int(value["sp_in"], f"REC {seq} IRQ sp_in", 0, 0xFF)
+    sp = _int(value["sp"], f"REC {seq} IRQ sp", 0, 0xFF)
+    p_in = _int(value["p_in"], f"REC {seq} IRQ p_in", 0, 0xFF)
+    p = _int(value["p"], f"REC {seq} IRQ p", 0, 0xFF)
+    p_pushed = _int(value["p_pushed"], f"REC {seq} IRQ p_pushed", 0, 0xFF)
+    if sp != ((sp_in - 3) & 0xFF):
+        raise NativeRecordError(f"REC {seq}: IRQ entry did not push three bytes")
+    if not p & 0x04:
+        raise NativeRecordError(f"REC {seq}: IRQ entry did not set the IRQ mask")
+    if sp_in != record_sp_in or sp != record_sp or p != record_p:
+        raise NativeRecordError(
+            f"REC {seq}: IRQ entry disagrees with the instruction record")
+    return IrqRecord(vector=vector, pc=pc, pc_to=pc_to, sp_in=sp_in, sp=sp,
+                     p_in=p_in, p=p, p_pushed=p_pushed)
+
+
 def _read_record(value, index, max_instructions):
     seq = _int(value["seq"], "REC seq", 1, max_instructions)
     if seq != index:
@@ -528,28 +665,58 @@ def _read_record(value, index, max_instructions):
         raise NativeRecordError(f"REC {seq}: RTS record without a target")
     if not rts and target is not None:
         raise NativeRecordError(f"REC {seq}: non-RTS record with a target")
+    rti = _bool(value["rti"], f"REC {seq} rti")
+    rti_target = value["rti_target"]
+    if rti_target is not None:
+        _int(rti_target, f"REC {seq} rti_target", 0, 0xFFFF)
+    p_popped = value["p_popped"]
+    if p_popped is not None:
+        _int(p_popped, f"REC {seq} p_popped", 0, 0xFF)
+    if rts and rti:
+        raise NativeRecordError(f"REC {seq}: record is both RTS and RTI")
+    if rti:
+        if rti_target is None or p_popped is None:
+            raise NativeRecordError(f"REC {seq}: RTI record needs a target and popped P")
+    elif rti_target is not None or p_popped is not None:
+        raise NativeRecordError(f"REC {seq}: non-RTI record carries RTI fields")
     writes = value["writes"]
     if type(writes) is not list or len(writes) > MAX_WRITES_PER_RECORD:
         raise NativeRecordError(f"REC {seq}: writes must be a bounded list")
     opcode = _int(value["opcode"], f"REC {seq} opcode", 0, 0xFF)
     if rts != (opcode == 0x60):
         raise NativeRecordError(f"REC {seq}: rts flag disagrees with opcode {opcode:#04x}")
+    if rti and opcode != 0x40:
+        raise NativeRecordError(f"REC {seq}: rti flag disagrees with opcode {opcode:#04x}")
+    sp_in = _int(value["sp_in"], f"REC {seq} sp_in", 0, 0xFF)
+    sp = _int(value["sp"], f"REC {seq} sp", 0, 0xFF)
+    p = _int(value["p"], f"REC {seq} p", 0, 0xFF)
+    if rti and p != (p_popped & 0xEF):
+        # SetP clears the B flag: the recorded P must be the popped value
+        # with that one bit masked.
+        raise NativeRecordError(f"REC {seq}: P is not the popped value")
+    irq = value["irq"]
+    if irq is not None:
+        irq = _read_irq(irq, seq, sp_in, sp, p)
     return InstructionRecord(
         seq=seq,
         pc=_int(value["pc"], f"REC {seq} pc", 0, 0xFFFF),
-        sp=_int(value["sp"], f"REC {seq} sp", 0, 0xFF),
-        sp_in=_int(value["sp_in"], f"REC {seq} sp_in", 0, 0xFF),
+        sp=sp,
+        sp_in=sp_in,
         a=_int(value["a"], f"REC {seq} a", 0, 0xFF),
         x=_int(value["x"], f"REC {seq} x", 0, 0xFF),
         y=_int(value["y"], f"REC {seq} y", 0, 0xFF),
-        p=_int(value["p"], f"REC {seq} p", 0, 0xFF),
+        p=p,
         mpr=_mpr(value["mpr"], f"REC {seq}"),
         cycles=_int(value["cycles"], f"REC {seq} cycles", 0, 0xFFFFFFFF),
-        opcode=_int(value["opcode"], f"REC {seq} opcode", 0, 0xFF),
+        opcode=opcode,
         rts=rts,
         rts_target=target,
         mpr_changed=_bool(value["mpr_changed"], f"REC {seq} mpr_changed"),
         writes=tuple(_read_write(item, f"REC {seq} write") for item in writes),
+        rti=rti,
+        rti_target=rti_target,
+        p_popped=p_popped,
+        irq=irq,
     )
 
 
@@ -656,8 +823,9 @@ def _parse_stream(text, *, max_record_bytes=MAX_RECORD_BYTES,
         elif prefix == "REC":
             if start is None or end is not None:
                 raise NativeRecordError("REC out of order")
-            records.append(_read_record(_object(payload, _REC_KEYS, "REC"),
-                                        len(records) + 1, cap_max_instructions))
+            records.append(_read_record(
+                _object(payload, _REC_KEYS, "REC", _REC_OPTIONAL),
+                len(records) + 1, cap_max_instructions))
         elif prefix == "END":
             if end is not None or start is None:
                 raise NativeRecordError("END out of order")
@@ -731,7 +899,7 @@ class NativeProbeExecutor:
         self.probe = Path(probe)
         self.bios = Path(bios)
         self.cue = Path(cue)
-        if mode not in ("run", "outside", "spin", "halt"):
+        if mode not in ("run", "outside", "spin", "halt", "irq", "rti"):
             raise ValueError(f"unsupported probe mode {mode!r}")
         self.mode = mode
         if type(budget) is not int or not 4 <= budget <= MAX_INSTRUCTIONS:
@@ -1179,6 +1347,7 @@ def _normalize_observation(observation, state):
         returned=observation.returned,
         return_proven=observation.return_proven,
         abort=observation.abort,
+        return_kind=observation.return_kind,
     )
 
 
