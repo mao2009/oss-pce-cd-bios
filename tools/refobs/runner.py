@@ -85,6 +85,16 @@ class GenuineExecutor:
 
     ``charge_hook`` and ``mmio_guard`` must be the exact objects provided by the
     :class:`SafetyPolicy`; the runner verifies identity before the call.
+
+    ``__call__`` speaks the same mediated/child shape as the host-model and
+    native paths, ``(machine, charge, state, limits)``, and forwards the
+    optional ``permit``/``deadline`` keywords unchanged. The wrapped callable
+    has exactly that contract: it receives the mediated memory surface (or
+    ``None`` when the caller has none), the runtime charge hook, the entry state
+    and the effective limits, plus ``permit`` and ``deadline`` (both ``None``
+    when the caller does not supply them). Carrying the shape is wiring only:
+    every call path still refuses a genuine executor with
+    ``GENUINE_EXECUTION_DISABLED`` before this method runs.
     """
 
     _refobs_executor_kind = GENUINE_EXECUTOR
@@ -96,8 +106,11 @@ class GenuineExecutor:
         self.charge_hook = charge_hook
         self.mmio_guard = mmio_guard
 
-    def __call__(self, state, limits):
-        return self._call(state, limits)
+    def __call__(self, machine, charge, state, limits, *, permit=None,
+                 deadline=None):
+        return self._call(
+            machine, charge, state, limits, permit=permit, deadline=deadline
+        )
 
 
 class ChargeHook:
