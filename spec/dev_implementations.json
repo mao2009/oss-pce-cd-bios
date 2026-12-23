@@ -1318,7 +1318,7 @@
       "implementation": {
         "source": "src/overrides/slot_43.s",
         "license": "MIT (repository LICENSE)",
-        "provenance": "project-own spec, Issue #478 (same restoring division layout as src/overrides/slot_42.s, unsigned, with the 17th-bit forced subtraction of src/math/ma_div16u.s)"
+        "provenance": "project-own spec, Issue #478 (same restoring division layout as src/overrides/slot_42.s, unsigned, with the 17th-bit forced subtraction of src/math/ma_div16u.s); Round 46 capacity companion: the main body is src/bank6/slot_43_bank6.s behind the src/trampoline/multibank_dispatcher_43.s bank0 trampoline, and src/overrides/slot_43.s keeps the shared div16u_finish tail used by $42"
       },
       "host_evidence": [
         "tests/host/test_ma_div16u_dev.py"

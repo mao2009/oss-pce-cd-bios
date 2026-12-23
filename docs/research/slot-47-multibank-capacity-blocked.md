@@ -17,6 +17,12 @@ is 62 B. The 57 B net figure (62 B minus the 5-byte fallback stub) is a lower
 bound only and is NOT the budget basis: the Owner-approved budget requires the
 real 62 B body/dispatcher cost.
 
+> **Round 46 update:** after the `$43` MA_DIV16U capacity-companion migration the
+> measured normal DEV headroom below `$E800` is **80 B** on the AD_RESET branch
+> HEAD (`$E1F2-$E7AF`; 134 B for the `$43` change alone, 94 B at `fe404b04`). The
+> table below is the earlier snapshot it was written from; use the Round 46
+> numbers for new `$47` placement decisions.
+
 | Profile / region | Extent or usage | Free / headroom |
 |---|---|---|
 | `multibank-experimental` bank0 `OVERRIDES` | `$E21A-$E735` | **203 B** (was 0 B) |

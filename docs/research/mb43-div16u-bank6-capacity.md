@@ -17,7 +17,7 @@ that `$42` (already in bank4) reaches through MPR7.
 
 ## 2. Measured layout (pinned cc65, normal `dev-multibank` profile)
 
-| Item | Base `fe404b04` | After |
+| Item | Base `fe404b04` | After (`$43` only) |
 | --- | --- | --- |
 | bank0 `OVERRIDES` extent | `$E1F7-$E7A1` | `$E1F7-$E779` |
 | bank0 headroom below `$E800` | **94 B** | **134 B** |
@@ -25,6 +25,11 @@ that `$42` (already in bank4) reaches through MPR7.
 | `$43` dispatch trampoline (bank0) | - | 100 B (`FAR_RESULT_P` + caller-SP guard) |
 | `$43` body in bank6 | - | 143 B |
 | bank6 used | 217 B | 360 B |
+
+On the delivered branch HEAD the `$10` AD_RESET body (59 B) is linked as well:
+`OVERRIDES` is `$E1F2-$E7AF` and the headroom is **80 B**, still above the 62 B
+tripwire. The 134 B row above is this `$43` change measured alone (94 B base +
+40 B release).
 
 Net bank0 release: `182 - 42 - 100 = 40 B`. The saving is smaller than the
 body size because the trampoline must preserve the result flags (`C/V/N/Z`)
