@@ -204,8 +204,13 @@ class Bank7DataUnitTests(unittest.TestCase):
         self.assertLess(bank0.index("OVERRIDES:"), bank0.index("LOGO_CALL:"))
         self.assertLess(bank0.index("LOGO_CALL:"), bank0.index("BOOT:"))
         self.assertIn("OVERRIDES_HI: load = ROM0, type = ro, optional = yes, start = $FF7A;", bank0)
+        # Scope the scan to code: a comment that merely mentions the bank7 logo
+        # unit is not a placement regression, but any real logo reference in an
+        # override body (include, segment, symbol, call) still fails here.
         for path in (ROOT / "src" / "overrides").glob("*.s"):
-            self.assertNotIn("logo", path.read_text(encoding="utf-8").lower(), path)
+            code = "\n".join(line.split(";", 1)[0]
+                             for line in path.read_text(encoding="utf-8").splitlines())
+            self.assertNotIn("logo", code.lower(), path)
         doc = DOC.read_text(encoding="utf-8")
         for token in ("213", "140", "21"):
             self.assertIn(token, doc)

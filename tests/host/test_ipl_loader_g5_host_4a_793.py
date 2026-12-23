@@ -71,13 +71,13 @@ class G5FourASimHostTests(unittest.TestCase):
         self.assertEqual(len(diffs), 5)
         # Fallback offset derived from label, table entry $E0DE intact.
         # `before` is the 5-byte fallback stub `LDX #$4A; JMP api_unimplemented`.
-        # api_unimplemented is $E227 on this merged layout (linked label), after
+        # api_unimplemented is $E222 on this merged layout (linked label), after
         # the map-derived G5 fail-closed exclusions for bank-dispatched slots
         # ($3F/$41/$44/$45/$4F), the $50 WRAM DEV body on bank0 and the bank7
         # logo code_data unit. This vector is a candidate pending Owner
         # approval, like the G5 ROM pins.
         self.assertEqual(info["table_entry"], "$E0DE")
-        self.assertEqual(info["before"], "a24a4c27e2")
+        self.assertEqual(info["before"], "a24a4c22e2")
         self.assertEqual(info["after"], "60eaeaeaea")
         self.assertEqual(info["classification"][:9], "SIMULATED")
         self.assertFalse(info["dev_callable"])

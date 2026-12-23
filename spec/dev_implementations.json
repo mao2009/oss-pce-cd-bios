@@ -65,16 +65,25 @@
       "candidate_name": "CD_READ",
       "state": "NOT_READY",
       "abi_contract": {
-        "status": "UNKNOWN",
-        "note": "reference System Card contract not verified; DEV-only project spec"
+        "status": "PROJECT_SPEC_ONLY",
+        "note": "reference System Card contract not verified; DEV-only project spec. project-own contract, Issue #12 (modes 0/3 from public caller ledgers; no reference code used)"
       },
-      "implementation": null,
-      "host_evidence": [],
-      "real_core_evidence": [],
+      "implementation": {
+        "source": "src/overrides/slot_03.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own contract, Issue #12 (modes 0/3 from public caller ledgers; no reference code used)"
+      },
+      "host_evidence": [
+        "tests/host/test_cd_read_slot03_dev.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_cdread.py"
+      ],
       "approval": {
         "approved_by": null,
         "review_ref": null
-      }
+      },
+      "note": "DEV ROM implemented and host-tested; real-core evidence runs on the pinned Geargrafx core. NOT_READY until owner approval is recorded. Bank0 wrapper src/overrides/slot_03.s selects bank2 and calls the engine src/bank2/code_cd_read.s at $C000 (code+data bank2 declared in spec/multibank_map_dev.json). Modes 0 and 3 only; every other mode fails closed with error 9 and no bus access. Genuine ABI UNKNOWN/UNVERIFIED per docs/03-cd-read-contract.md."
     },
     {
       "id": 4,

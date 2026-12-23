@@ -67,9 +67,11 @@ class TestCodeDataBankLedger(unittest.TestCase):
 
     def test_declared_code_data_bank_accepted(self):
         ledger = self._load(lambda m: m["banks"].__setitem__(str(BANK), _code_data_bank()))
-        self.assertEqual(ledger["code_data_banks"],
-                         {BANK: {"code": CODE_SOURCE, "data": DATA_SOURCE,
-                                 "entries": (ENTRY,)}})
+        # The real DEV map may declare other code+data banks (bank2 $03
+        # CD_READ); this asserts the synthetic bank's normalised entry.
+        self.assertEqual(ledger["code_data_banks"][BANK],
+                         {"code": CODE_SOURCE, "data": DATA_SOURCE,
+                          "entries": (ENTRY,)})
         self.assertEqual(ledger["banks"][BANK]["role"], "code_data")
         self.assertNotIn(BANK, ledger["data_banks"])
 

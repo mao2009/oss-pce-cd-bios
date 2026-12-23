@@ -13,14 +13,14 @@
         "variant": "main",
         "defines": []
       },
-      "sha256": "c5bace0a23d3f0a565f8da6b23964dd3b7f7c022ad97454ded9251a2e8037947",
+      "sha256": "8059f52133865d8abbdb17547568ee18606460311a9e219b2bcecfe6714d3f10",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "python3 tools/build_rom.py --mode debug; build_ipl_loader_bios(original, out, sel=0x0109, mode='debug', variant='main', defines=())",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/issues/10"
+        "reference": "Owner Round 44 integration ruling"
       }
     },
     {
@@ -48,7 +48,7 @@
           "$2B": "stub"
         }
       },
-      "sha256": "13b8cbeeb3c35c669d27f47eaaa449cc3fedff5a9f113364e70330a95e48a922",
+      "sha256": "326cb89c323906cbfcc4005f14e99ca4292b75c4ae972b39d177342da1d25ad9",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=stub, cd_36=stub, cd_35=stub)",
@@ -83,7 +83,7 @@
           "$2B": "stub"
         }
       },
-      "sha256": "b79dbb3163790fa6d9b5992ec013cb8a2f9c0eec842bf9b5438cb44563a2fb35",
+      "sha256": "5091bda36f58606053fe5ed4166fbc1da5d93c76a1797addf73fd036f5dc43ba",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=stub, cd_36=experimental, cd_35=stub)",
@@ -118,7 +118,7 @@
           "$2B": "stub"
         }
       },
-      "sha256": "7b67672c3e54dff7ebee6004c27928d8ff3bb838736e995c46a2c9fafa5a6c6d",
+      "sha256": "766b9f2058c3a22e1c9aabd02b5373f1c710e1aae5cd593474240679a0c9bc1e",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=experimental, cd_36=stub, cd_35=stub)",
@@ -153,7 +153,7 @@
           "$2B": "stub"
         }
       },
-      "sha256": "d3aedbe58018a9df2157a4391049d4ed7ff907d224e0dac883651c137aab9155",
+      "sha256": "72e7304ed5cb2db46c75a9f2700877b079fc3dfb04693242fc12a69ecf0dd119",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=experimental, cd_36=experimental, cd_35=stub)",
@@ -188,7 +188,7 @@
           "$2B": "stub"
         }
       },
-      "sha256": "7d8f11a9f95dc84eb6d2feaae6fbb43d028aabbd867ce2101f06ef23d4cc3813",
+      "sha256": "9734ae41abb88fdb7a197d5d2d8688e550e6923afd69497172512fb1ec9f4ef0",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=stub, cd_36=stub, cd_35=stub)",
@@ -223,7 +223,7 @@
           "$2B": "stub"
         }
       },
-      "sha256": "407c72cfef7e412b871c00019835f0ec2f92d24fcb10687bd8a7a88b7fc782b7",
+      "sha256": "4844c98205bab51733babab142902c95b339df903ed4e28c048aa74987a025c5",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=stub, cd_36=experimental, cd_35=stub)",
@@ -258,7 +258,7 @@
           "$2B": "stub"
         }
       },
-      "sha256": "c6e0655242e9f53a142537c4ac3ca6dd34f10d00e8a046aba04d60f4d768d753",
+      "sha256": "3c3018670bb473632895560e3283408f173d190a8f802c81aaa2ed5d6614c144",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=experimental, cd_36=stub, cd_35=stub)",
@@ -293,7 +293,7 @@
           "$2B": "stub"
         }
       },
-      "sha256": "6b15bcfe0d4e421827d84195030a7e031401314468df1dddb57e8eaa8e976ce9",
+      "sha256": "caad89d70ba2f40716c412957a189c72d8baf609d502079f8ebfddd8d77c7931",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=stub)",
@@ -328,7 +328,7 @@
           "$2B": "stub"
         }
       },
-      "sha256": "f08a30a2c7a727caf50c43a2775099fde126629084997093246c8593ec3fd00d",
+      "sha256": "f2ef5b70c3ee2dd1b54f0f483798ba8e7e64bdae27045fd4def35410ea0f150c",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=stub, cd_36=stub, cd_35=stub)",
@@ -363,7 +363,7 @@
           "$2B": "stub"
         }
       },
-      "sha256": "41cc9c21cff31b9ac4b36cef4c495bf34ae493dd98de19ba8307609a0e54c93e",
+      "sha256": "f1fb4227be3e422dbd8bf53e9d30bf3b7a6326f28c1b2aafd7444b699f2507c8",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=stub, cd_36=experimental, cd_35=stub)",
@@ -398,7 +398,7 @@
           "$2B": "stub"
         }
       },
-      "sha256": "834a4399f9660475db96adeffc19458327e5bd0a77a6fec218b675a62518b4ad",
+      "sha256": "978bbf6847d801bcdf59aab9889608402e01517110fde31b2c09b2e37c9d2734",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=experimental, cd_36=stub, cd_35=stub)",
@@ -433,7 +433,7 @@
           "$2B": "stub"
         }
       },
-      "sha256": "4f0236053bb7a95807957a9484a8886104fd4cc595358acda424248cdb948f41",
+      "sha256": "d10b12141ba2097f5683e33ee29ee30e8b293788c7941b408f0f82a9850d66c9",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=experimental, cd_36=experimental, cd_35=stub)",
@@ -468,7 +468,7 @@
           "$2B": "stub"
         }
       },
-      "sha256": "4caddbe14bcd74a48ed558ec61cb08e77f1c5129eb2629893b4d70183e216f08",
+      "sha256": "ca870e828d6b55d4f6d049f9898a54067e84d7ebd2125ec7557e080611dcae2b",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=stub, cd_36=stub, cd_35=stub)",
@@ -503,7 +503,7 @@
           "$2B": "stub"
         }
       },
-      "sha256": "e23cb7a5a3e95468784d1d4860a591f387abda3b8bd7b234deff804baf7fe86e",
+      "sha256": "75a9de0966c4021687a2cbdef4d47df8678779d34817712549d96d58a2f7b2e4",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=stub, cd_36=experimental, cd_35=stub)",
@@ -538,7 +538,7 @@
           "$2B": "stub"
         }
       },
-      "sha256": "77248daa03bf3d5d70b38e83edd581cc789b671a2fb04a8d4287bc5298f8ecff",
+      "sha256": "cf6a2f823297f1c3035bfea97091ea45a1c4518e1fef459d727835ed7ee136be",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=stub, cd_35=stub)",
@@ -573,7 +573,7 @@
           "$2B": "stub"
         }
       },
-      "sha256": "f3dc76060dfb7ffda02b58eb58c632b7d06d757c0d8cce54129654e082a3450b",
+      "sha256": "1a953e9c9edb064f81ace0987d4d573537d5fcea5923628016ae6565ffa2501f",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=stub)",
@@ -608,7 +608,7 @@
           "$2B": "experimental"
         }
       },
-      "sha256": "77aef9e7a70c1940badfb3ad3717895405d333f2ccc9072baabc29b7f8940acf",
+      "sha256": "95f74fc5b81555e3db9dee7ae97ff41bc23a32760cfbac7acd3bd32d5b941bec",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, private_input=False, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=experimental, cd_2C=experimental, cd_2B=experimental)",

@@ -527,6 +527,14 @@ int main(int argc, char** argv) {
             const CallerScope caller_scope =
                 internal_caller ? CALLER_BIOS_INTERNAL : CALLER_WRAM_PAYLOAD;
             if (!caller_in_scope(from_pc, caller_scope)) return;
+            // The $3000-$DFFF address range is WRAM only when from_pc is
+            // actually mapped to the work-RAM bank. A banked ROM routine that
+            // executes in a window overlapping that range (e.g. the $03
+            // CD_READ engine at $C000-$DFFF via MPR6) is not a payload
+            // caller; counting its return into BIOS as an APICALL would
+            // fabricate a non-table entry with a mismatched stack.
+            if (caller_scope == CALLER_WRAM_PAYLOAD
+                && memory->GetMpr((from_pc >> 13) & 7) != 0xF8) return;
             if (!(to_pc >= kTableBase)) return;
             {
                 // Aggregate first: covers the full range even when recording drops.

@@ -179,7 +179,7 @@ class BootPathDifferentialTest(unittest.TestCase):
         ov = overrides(ROOT)
         # 26 pre-#1204 overrides + $33 EX_DSPOFF and $47 MA_ATNI (DEV-only
         # OVERRIDES_HI bodies).
-        self.assertEqual(len(ov), 31)
+        self.assertEqual(len(ov), 32)
         for slot in (0x21, 0x23, 0x2D, 0x32):
             self.assertIn(slot, ov, f"EX slot ${slot:02X} must be in normal DEV 23")
 
@@ -191,10 +191,11 @@ class BootPathDifferentialTest(unittest.TestCase):
                 self.assertEqual(_read_table_target(self.public_rom, slot),
                                  _read_table_target(self.normal, slot))
 
-    def test_public_loader_leaves_02_03_as_fallback_stubs(self):
-        # $02/$03 are NOT wired to real bodies in the PUBLIC loader. Each
-        # table entry points at its own LDX #$slot fallback (5 bytes).
-        for slot in (0x02, 0x03):
+    def test_public_loader_leaves_02_as_fallback_stub(self):
+        # $02 is NOT wired to a real body in the PUBLIC loader: its table entry
+        # points at its own LDX #$slot fallback (5 bytes). $03 is a DEV override
+        # now, so it is covered by test_public_loader_keeps_18_overrides.
+        for slot in (0x02,):
             with self.subTest(slot=hex(slot)):
                 target = _read_table_target(self.public_rom, slot)
                 self.assertGreaterEqual(target, 0xE100)
