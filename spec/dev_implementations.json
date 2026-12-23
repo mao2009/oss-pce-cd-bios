@@ -282,12 +282,20 @@
       "candidate_name": "AD_RESET",
       "state": "NOT_READY",
       "abi_contract": {
-        "status": "UNKNOWN",
-        "note": "reference System Card contract not verified; DEV-only project spec"
+        "status": "PROJECT_SPEC_ONLY",
+        "note": "reference System Card AD_RESET contract not verified (UNKNOWN); this is a project-defined DEV-only reset-to-idle contract"
       },
-      "implementation": null,
-      "host_evidence": [],
-      "real_core_evidence": [],
+      "implementation": {
+        "source": "src/overrides/slot_10.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own contract defined for this DEV ROM (Issue #25); no reference contract is asserted; the ADPCM reset primitive is grounded in the project's measured src/ad_reset_idle.s device diagnostic"
+      },
+      "host_evidence": [
+        "tests/host/test_ad_reset_slot10_dev.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_adreset.py"
+      ],
       "approval": {
         "approved_by": null,
         "review_ref": null

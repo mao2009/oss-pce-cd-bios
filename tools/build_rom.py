@@ -83,7 +83,7 @@ G5_REQUIRED_API_SLOTS = frozenset({0x02, 0x03, 0x24, 0x25, 0x2B, 0x2C, 0x35, 0x3
 # dispatchers that a bank0-only G5 image must not link). A slot present in
 # src/overrides that is neither required nor excludable is NEVER excluded
 # (fail safe): it keeps its real body in G5.
-G5_EXCLUDABLE_API_SLOTS = frozenset({0x01, 0x33, 0x3F, 0x42, 0x44, 0x45, 0x47})
+G5_EXCLUDABLE_API_SLOTS = frozenset({0x01, 0x10, 0x33, 0x3F, 0x42, 0x44, 0x45, 0x47})
 G5_PROFILE_ID = "g5-experimental"
 # Decision record (#1216, #1193, #1254, #1020):
 #   $42 MA_DIV16S: excludable from G5 builds. In the normal DEV multibank map
@@ -118,6 +118,10 @@ G5_PROFILE_ID = "g5-experimental"
 #     fallback stub makes every G5 image byte-identical to the pre-$01 build
 #     instead of re-pinning every G5 hash. The normal DEV ROM still links it;
 #     this exclusion changes no ABI/JSR/DEV_CALLABLE status.
+#   $10 AD_RESET: excludable from G5 builds (Round 45; DEV-only). Same reason:
+#     the G5 loader path does not call the ADPCM reset service, so keeping the
+#     fallback stub preserves every existing G5 pin. The normal DEV ROM links
+#     it; no ABI/JSR/DEV_CALLABLE status changes.
 BANK_BYTES = 8192
 IMAGE_BYTES = 256 * 1024
 

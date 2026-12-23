@@ -309,6 +309,10 @@ dev-cdreset-integration: dev-cdreset
 # Issue #10: real-core run of the project-own $01 CD_RESET DEV service (not the reference ABI).
 dev-cdreset-api-integration: dev-rom
 	$(PYTHON) tests/integration/geargrafx_dev_cdreset.py --rom "build/$(MODE)/bios-dev/dev-only-not-compatible-syscard3.pce"
+.PHONY: dev-adreset-api-integration
+# Issue #25: real-core run of the project-own $10 AD_RESET DEV service (not the reference ABI).
+dev-adreset-api-integration: dev-rom
+	$(PYTHON) tests/integration/geargrafx_dev_adreset.py --rom "build/$(MODE)/bios-dev/dev-only-not-compatible-syscard3.pce"
 .PHONY: dev-cd-base-integration
 # Opt-in Issue #11: does the DEV ROM have an executable CD_BASE ($E006) callee? (INDEX01=150 fixture)
 dev-cd-base-integration: dev-rom

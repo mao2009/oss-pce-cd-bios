@@ -1,0 +1,83 @@
+; AD_RESET -- slot $10, candidate entry $E030. DEV ROM only (Issue #25).
+;
+; Project-own routine, NOT the reference System Card AD_RESET ABI (remains
+; UNVERIFIED / UNKNOWN). The genuine inputs, outputs, flags, work-RAM effects,
+; IRQ contract, error codes and generation differences are UNKNOWN in
+; spec/api_contracts.json slot 16 and docs/api-inventory.md; this body claims
+; none of them. It is grounded only in this project's own measured ADPCM
+; device behaviour (src/ad_reset_idle.s, Issue #295) on the pinned core.
+;
+; DEV contract (project-own, ADPCM reset-to-idle):
+;   in : nothing read. A, X and Y are not inputs; X and Y are preserved.
+;   out: A = $00 and C = 0 when the ADPCM controller reports idle after the
+;        reset within a bounded poll (status $180C & $8D == 0).
+;        A = status & $8D and C = 1 when it is still playing/busy/END-IRQ
+;        after the bounded poll. A failure is never reported as success.
+;        N/Z reflect A; V/D/I/T and the caller's B are restored from P.
+;   kept: X, Y, SP (balanced), MPR0-7. The caller's P is restored except that
+;        C carries the result above and N/Z reflect A.
+;   hw  : $180D CONTROL write $80 (bit 7 reset, bit 5 play clear);
+;        $180C STATUS read with mask $8D (play $08 | read-busy $80 |
+;        write-busy $04 | END IRQ $01), at most 256 reads.
+;        No VDC, CD, PSG, joypad or BURAM access.
+;   ram : none (no zero page, no work RAM, no result block).
+;   window: MPR0 is set to $FF for the ADPCM registers and restored before
+;        return; IRQs are masked (SEI) for the bounded body and the caller's I
+;        is restored by PLP. MPR1 is never written. NMI is assumed absent;
+;        the stack bound below reserves one NMI frame.
+;   stack: PHP + PHX + PHY + PHA(MPR0) = 4 transient bytes below the JSR
+;        return address. Caller SP (before JSR) must be >= $09 so one 3-byte
+;        NMI frame still fits. The body is bounded: a 256-iteration
+;        counter, never an unbounded wait.
+;   precondition: none beyond the caller stack bound.
+;
+; The host model tests/host/test_ad_reset_slot10_dev.py checks the contract
+; and the linked structure only, not these bytes on hardware.
+;
+; ABI UNKNOWN, reference JSR 0/81, DEV_CALLABLE 0, release_eligible: false.
+.setcpu "huc6280"
+.segment "OVERRIDES"
+.export api_slot_10
+
+AD_STATUS  = $180C
+AD_CONTROL = $180D
+AD_IDLE_MASK = $8D
+AD_RESET_VALUE = $80
+
+api_slot_10:
+    php
+    sei                      ; mask IRQs for the bounded poll; PLP restores I
+    phx
+    phy
+    tma #$01                 ; A = caller MPR0 (mask bit 0)
+    pha
+    lda #$FF
+    tam #$01                 ; MPR0 = hardware page ($1800-$180D)
+    lda #AD_RESET_VALUE      ; reset, play bit clear
+    sta AD_CONTROL
+    ldx #$00                 ; bounded 256-poll counter
+@poll:
+    lda AD_STATUS
+    and #AD_IDLE_MASK
+    beq @idle
+    dex
+    bne @poll
+    sec                      ; timeout: A = remaining status bits
+    bra @done
+@idle:
+    clc                      ; idle: A = $00
+@done:
+    tay                      ; keep the result in Y across the restores
+    pla                      ; saved caller MPR0
+    tam #$01                 ; restore it
+    tya                      ; A = result (survives the restores below)
+    ply                      ; restore caller Y
+    plx                      ; restore caller X
+    plp                      ; caller P (I/D/T/V and the caller's B)
+    ora #$00                 ; N/Z from the result; C is set below
+    beq @ok
+    sec
+    rts
+@ok:
+    clc
+    rts
