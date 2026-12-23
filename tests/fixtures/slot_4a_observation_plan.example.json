@@ -1,0 +1,103 @@
+{
+  "schema": "slot-4a-observation-plan-example/1",
+  "issue": 84,
+  "evidence": "HYPOTHESIS",
+  "not_a_permit": true,
+  "permit_ledger": "NOT_WRITTEN: spec/reference_observation_permits.json is unchanged",
+  "note": "Illustrative preparation record only. approval_draft is unsigned and authorizes nothing; it is never written into the permit ledger.",
+  "entry_state": {
+    "slot": 74,
+    "entry": 57566,
+    "a": 0,
+    "x": 0,
+    "y": 0,
+    "p": 36,
+    "sp": 12286,
+    "mpr": [
+      0,
+      248,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "limits": {
+    "max_calls": 1,
+    "max_instructions": 1000,
+    "max_seconds": 30.0
+  },
+  "preparation": {
+    "synthetic_rom_registered": true,
+    "bram_image_distinct_from_original": true,
+    "environment_pinned": true,
+    "executor_identity_pinned": true,
+    "mmio_allowlist": []
+  },
+  "approval_draft": {
+    "schema": "refobs-owner-approval/v2",
+    "approval_id": "approval-4a-example-1",
+    "key_id": "owner-key-example",
+    "environment_id": "host-test-environment",
+    "environment_key_fingerprint": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "executor_id": "host-model:synthetic-4a-preparation",
+    "slot": 74,
+    "entry": 57566,
+    "run_id": "run-4a-example-1",
+    "rom_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "bram_image_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "limits": {
+      "max_calls": 1,
+      "max_instructions": 1000,
+      "max_seconds_ms": 30000
+    },
+    "save_data_protected": true,
+    "issued_at_ms": 1000000,
+    "not_after_ms": 1300000,
+    "nonce": "1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "binding": {
+    "slot": 74,
+    "entry": 57566,
+    "run_id": "run-4a-example-1",
+    "rom_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "bram_image_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "environment_id": "host-test-environment"
+  },
+  "preconditions": [
+    {
+      "code": "SYNTHETIC_ROM_TARGET_REGISTERED",
+      "satisfied": true
+    },
+    {
+      "code": "DISPOSABLE_BRAM_IMAGE_DISTINCT",
+      "satisfied": true
+    },
+    {
+      "code": "SAVE_DATA_PROTECTED",
+      "satisfied": true
+    },
+    {
+      "code": "ENVIRONMENT_PINNED",
+      "satisfied": true
+    },
+    {
+      "code": "EXECUTOR_IDENTITY_PINNED",
+      "satisfied": true
+    },
+    {
+      "code": "MMIO_ALLOWLIST_EMPTY",
+      "satisfied": true
+    },
+    {
+      "code": "SLOT_ENTRY_MATCH_ADAPTER",
+      "satisfied": true
+    },
+    {
+      "code": "SLOT_4A_ADAPTER_AVAILABLE",
+      "satisfied": true
+    }
+  ]
+}

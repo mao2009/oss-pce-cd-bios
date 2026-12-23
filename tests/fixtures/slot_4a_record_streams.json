@@ -1,0 +1,57 @@
+{
+  "schema": "slot-4a-record-streams/1",
+  "issue": 84,
+  "slot": 74,
+  "slot_hex": "$4A",
+  "entry": "0xE0DE",
+  "api_id": "slot-4a",
+  "evidence": "HYPOTHESIS",
+  "abi_status": "UNKNOWN",
+  "genuine_abi_verified": false,
+  "dev_callable": false,
+  "release_eligible": false,
+  "execution": "NOT_RUN",
+  "provenance": "Synthetic: hand-authored probe record streams only. No System Card BIOS byte, emulator, commercial media or ./rom/ content. The $4A ABI is UNKNOWN; these streams are not ABI evidence and were not produced by a real core.",
+  "probe_entry_state": {
+    "note": "Probe view only: sp is the probe's 8-bit S projection, not a preflight-valid effective $4A entry address.",
+    "slot": 74,
+    "entry": "0xE0DE",
+    "a": 0,
+    "x": 0,
+    "y": 0,
+    "p": 4,
+    "sp": 255,
+    "mpr": [
+      0,
+      248,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "streams": {
+    "entry": {
+      "purpose": "Entry recorded, no exit and no return.",
+      "maps_to": "Observation.abort=RETURN_NOT_PROVEN, exit=None",
+      "text": "CAP {\"schema\":\"pce-native-executor/v1\",\"instruction_step\":true,\"write_trace\":true,\"return_proof\":true,\"max_instructions\":8,\"max_record_bytes\":4194304}\nSTART {\"pc\":15872,\"sp\":255,\"a\":0,\"x\":0,\"y\":0,\"p\":4,\"mpr\":[0,248,0,0,0,0,0,0]}\nREC {\"seq\":1,\"pc\":15872,\"sp\":255,\"sp_in\":255,\"a\":0,\"x\":0,\"y\":0,\"p\":4,\"mpr\":[0,248,0,0,0,0,0,0],\"cycles\":4,\"opcode\":234,\"rts\":false,\"rts_target\":null,\"mpr_changed\":false,\"writes\":[]}\nEND {\"status\":\"ok\",\"reason\":\"\",\"instructions\":1,\"cycles\":4,\"return_proven\":false,\"return_pc\":null,\"writes\":0,\"allow_start\":8192,\"allow_end\":16384,\"mpr_changed\":false,\"hardware_page_reachable\":false}\n"
+    },
+    "exit": {
+      "purpose": "Corroborated RTS with a captured post-return exit record.",
+      "maps_to": "Observation.exit recorded, return_proven=true, return_kind=RTS",
+      "text": "CAP {\"schema\":\"pce-native-executor/v1\",\"instruction_step\":true,\"write_trace\":true,\"return_proof\":true,\"max_instructions\":8,\"max_record_bytes\":4194304}\nSTART {\"pc\":15872,\"sp\":255,\"a\":0,\"x\":0,\"y\":0,\"p\":4,\"mpr\":[0,248,0,0,0,0,0,0]}\nREC {\"seq\":1,\"pc\":15893,\"sp\":255,\"sp_in\":253,\"a\":0,\"x\":0,\"y\":0,\"p\":4,\"mpr\":[0,248,0,0,0,0,0,0],\"cycles\":6,\"opcode\":96,\"rts\":true,\"rts_target\":15880,\"mpr_changed\":false,\"writes\":[{\"addr\":8702,\"width\":1,\"value\":7,\"kind\":\"memory\"},{\"addr\":8703,\"width\":1,\"value\":62,\"kind\":\"memory\"}]}\nREC {\"seq\":2,\"pc\":15880,\"sp\":255,\"sp_in\":255,\"a\":0,\"x\":0,\"y\":0,\"p\":4,\"mpr\":[0,248,0,0,0,0,0,0],\"cycles\":4,\"opcode\":234,\"rts\":false,\"rts_target\":null,\"mpr_changed\":false,\"writes\":[]}\nEND {\"status\":\"ok\",\"reason\":\"\",\"instructions\":2,\"cycles\":10,\"return_proven\":true,\"return_pc\":15880,\"writes\":2,\"allow_start\":8192,\"allow_end\":16384,\"mpr_changed\":false,\"hardware_page_reachable\":false}\n"
+    },
+    "return": {
+      "purpose": "An RTS claim without the corroborating post-return record.",
+      "maps_to": "Observation.abort=RETURN_NOT_PROVEN, exit=None",
+      "text": "CAP {\"schema\":\"pce-native-executor/v1\",\"instruction_step\":true,\"write_trace\":true,\"return_proof\":true,\"max_instructions\":8,\"max_record_bytes\":4194304}\nSTART {\"pc\":15872,\"sp\":255,\"a\":0,\"x\":0,\"y\":0,\"p\":4,\"mpr\":[0,248,0,0,0,0,0,0]}\nREC {\"seq\":1,\"pc\":15893,\"sp\":255,\"sp_in\":253,\"a\":0,\"x\":0,\"y\":0,\"p\":4,\"mpr\":[0,248,0,0,0,0,0,0],\"cycles\":6,\"opcode\":96,\"rts\":true,\"rts_target\":15880,\"mpr_changed\":false,\"writes\":[{\"addr\":8702,\"width\":1,\"value\":7,\"kind\":\"memory\"},{\"addr\":8703,\"width\":1,\"value\":62,\"kind\":\"memory\"}]}\nEND {\"status\":\"ok\",\"reason\":\"\",\"instructions\":1,\"cycles\":6,\"return_proven\":false,\"return_pc\":null,\"writes\":2,\"allow_start\":8192,\"allow_end\":16384,\"mpr_changed\":false,\"hardware_page_reachable\":false}\n"
+    },
+    "abort": {
+      "purpose": "An attempted store that cannot be corroborated.",
+      "maps_to": "Observation.abort=WRITE_UNATTRIBUTED",
+      "text": "CAP {\"schema\":\"pce-native-executor/v1\",\"instruction_step\":true,\"write_trace\":true,\"return_proof\":true,\"max_instructions\":8,\"max_record_bytes\":4194304}\nSTART {\"pc\":15872,\"sp\":255,\"a\":0,\"x\":0,\"y\":0,\"p\":4,\"mpr\":[0,248,0,0,0,0,0,0]}\nREC {\"seq\":1,\"pc\":15872,\"sp\":255,\"sp_in\":255,\"a\":0,\"x\":0,\"y\":0,\"p\":4,\"mpr\":[0,248,0,0,0,0,0,0],\"cycles\":4,\"opcode\":234,\"rts\":false,\"rts_target\":null,\"mpr_changed\":false,\"writes\":[{\"addr\":8192,\"width\":1,\"value\":null,\"kind\":\"attempted\"}]}\nEND {\"status\":\"ok\",\"reason\":\"\",\"instructions\":1,\"cycles\":4,\"return_proven\":false,\"return_pc\":null,\"writes\":1,\"allow_start\":8192,\"allow_end\":16384,\"mpr_changed\":false,\"hardware_page_reachable\":false}\n"
+    }
+  }
+}
