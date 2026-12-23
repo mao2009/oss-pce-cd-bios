@@ -13,8 +13,9 @@
 ;        reset within a bounded poll (status $180C & $8D == 0).
 ;        A = status & $8D and C = 1 when it is still playing/busy/END-IRQ
 ;        after the bounded poll. A failure is never reported as success.
-;        N/Z reflect A; V/D/I come from the caller's saved P and T is 0 (B is not a stored
-;        flag: PHP pushes B=1 and PLP drops it).
+;        N/Z reflect A; V/D/I come from the caller's saved P; T is outside the
+;        contract (T=0 required; B is not a stored flag: PHP pushes B=1 and
+;        PLP drops it).
 ;   kept: X, Y, SP (balanced), MPR0-7. The caller's P is restored except that
 ;        C carries the result above and N/Z reflect A.
 ;   hw  : $180D CONTROL write $80 (bit 7 reset, bit 5 play clear);
@@ -34,10 +35,11 @@
 ;        Caller SP (before JSR) must be >= $09 so one 3-byte NMI frame still
 ;        fits. The body is bounded: a 256-iteration counter, never an
 ;        unbounded wait.
-;   precondition: T=0 at entry. The ORA that derives N/Z after PLP is a
-;        normal immediate ORA only with T=0; with T=1 the HuC6280 memory-to-
-;        memory mode can redirect it to a zero-page address. T=1 is OUT OF
-;        CONTRACT (as for slots $42/$43).
+;   precondition: T=0 at entry. The immediate-form accumulator instructions
+;        (the ORA after PLP, and the earlier LDA/AND) are only well-defined
+;        with T=0; with T=1 the HuC6280 memory-to-memory mode can redirect
+;        them to a zero-page address. T=1 is OUT OF CONTRACT (as for slots
+;        $42/$43).
 ;
 ; The host model tests/host/test_ad_reset_slot10_dev.py checks the contract
 ; and the linked structure only, not these bytes on hardware.

@@ -107,6 +107,23 @@ class NormalDevLogoLinkTests(unittest.TestCase):
         off = start - 0xE000
         self.assertEqual(self.rom[off:off + size], WRAPPER_BYTES)
 
+    def test_c_verify_bank_rejects_a_logo_call_into_boot(self):
+        """CR-04: the exact-entry check, not only the coarse $F000-$FFF5 range.
+
+        $F000-$FFF5 also covers BOOT and OVERRIDES_HI, so a call into another
+        routine must be rejected by the linked-entry comparison.
+        """
+        from build_rom import overrides, verify_bank
+        bank = bytearray(self.rom[:0x2000])
+        target = self.labels["logo_display_call"]
+        needle = bytes((0x20, target & 0xFF, target >> 8))  # JSR logo_display_call
+        pos = bank.index(needle, 0x1000)  # reset diagnostic in BOOT
+        bank[pos + 1] = 0x00
+        bank[pos + 2] = 0xF0  # retarget to the BOOT entry $F000
+        with self.assertRaisesRegex(ValueError, r"!= linked LOGO_CALL entry"):
+            verify_bank(bytes(bank), set(overrides()), self.dbg)
+        verify_bank(bytes(self.rom[:0x2000]), set(overrides()), self.dbg)  # control
+
     def test_b_boot_calls_logo_exactly_once_before_loop_in_source_and_rom(self):
         src = BOOT_S.read_text(encoding="utf-8")
         self.assertEqual(src.count("jsr logo_display_call"), 1)
