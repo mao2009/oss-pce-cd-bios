@@ -78,12 +78,12 @@ OVERRIDES_HI_START = 0xFF7A
 # requires real bodies for. Any other slot present in src/overrides that is
 # classified as excludable is a DEV-only body/dispatcher and is excluded
 # from G5 builds. Excluding a required slot is a fail-closed error.
-G5_REQUIRED_API_SLOTS = frozenset({0x02, 0x03, 0x24, 0x25, 0x2B, 0x2C, 0x35, 0x36, 0x4A})
+G5_REQUIRED_API_SLOTS = frozenset({0x02, 0x03, 0x24, 0x25, 0x2B, 0x2C, 0x35, 0x36})
 # Slots that may be excluded from G5 builds (DEV-only API bodies or
 # dispatchers that a bank0-only G5 image must not link). A slot present in
 # src/overrides that is neither required nor excludable is NEVER excluded
 # (fail safe): it keeps its real body in G5.
-G5_EXCLUDABLE_API_SLOTS = frozenset({0x01, 0x33, 0x3F, 0x42, 0x44, 0x45, 0x47})
+G5_EXCLUDABLE_API_SLOTS = frozenset({0x01, 0x33, 0x3F, 0x42, 0x44, 0x45, 0x47, 0x4A})
 G5_PROFILE_ID = "g5-experimental"
 # Decision record (#1216, #1193, #1254, #1020):
 #   $42 MA_DIV16S: excludable from G5 builds. In the normal DEV multibank map

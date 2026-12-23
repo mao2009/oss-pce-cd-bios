@@ -175,8 +175,9 @@ class DevG5ProfileHostTests(unittest.TestCase):
         self.assertEqual(profile["profile"], "g5-experimental")
         self.assertEqual(profile["normal_dev_rom_sha256"], hashlib.sha256(self.normal).hexdigest())
         # 26 pre-#1204 overrides + $33 EX_DSPOFF and $47 MA_ATNI (OVERRIDES_HI)
-        # + $01 CD_RESET and $03 CD_READ (DEV-only bodies) + $02 CD_BASE.
-        self.assertEqual(profile["normal_dev_overrides"], 33)
+        # + $01 CD_RESET and $03 CD_READ (DEV-only bodies) + $02 CD_BASE
+        # + $4A EX_MEMOPEN (excluded from G5, present in the normal DEV ROM).
+        self.assertEqual(profile["normal_dev_overrides"], 34)
         self.assertEqual(profile["experimental_slots"], ["$02", "$03", "$33"])
         # The G5 entry point always passes the derived fail-closed set to the
         # generic experimental builder (whose fail_closed_slots=None path is
@@ -224,8 +225,9 @@ class DevG5ProfileHostTests(unittest.TestCase):
         self.assertEqual(len(self.normal), build_rom.IMAGE_BYTES)
         self.assertEqual(len(self.g5), build_rom.IMAGE_BYTES)
         # 26 pre-#1204 overrides + $33 EX_DSPOFF and $47 MA_ATNI (OVERRIDES_HI)
-        # + $01 CD_RESET and $03 CD_READ (DEV-only bodies) + $02 CD_BASE.
-        self.assertEqual(profile["normal_dev_overrides"], 33)
+        # + $01 CD_RESET and $03 CD_READ (DEV-only bodies) + $02 CD_BASE
+        # + $4A EX_MEMOPEN (excluded from G5, present in the normal DEV ROM).
+        self.assertEqual(profile["normal_dev_overrides"], 34)
         self.assertEqual(profile["normal_dev_overrides"], len(build_rom.overrides(ROOT)))
         self.assertEqual(profile["experimental_slots"], ["$02", "$03", "$33"])
         self.assertFalse(profile["release_eligible"])
