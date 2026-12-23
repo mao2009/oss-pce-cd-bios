@@ -150,7 +150,7 @@ class SourceContractTests(unittest.TestCase):
     def test_contract_doc_states_the_return_convention_and_the_unknowns(self):
         text = " ".join(DOC.read_text(encoding="utf-8").split())
         for phrase in ("A = $00", "C = 0", "C = 1", "UNKNOWN",
-                       "NOT the reference System Card AD_RESET ABI", "MPR0", "bounded"):
+                       "NOT the reference System Card AD_RESET ABI", "MPR0", "bounded", "T = 0"):
             self.assertIn(phrase, text)
 
 

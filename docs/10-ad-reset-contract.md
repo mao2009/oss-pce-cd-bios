@@ -41,6 +41,10 @@ reset-to-idle service; it is NOT the reference System Card AD_RESET ABI.
   transient bytes at the deepest point, below the JSR return address; caller
   `SP >= $09` so one 3-byte NMI frame still fits.
 - **bounded**: a 256-iteration counter, never an unbounded wait or self-branch.
+- **precondition**: caller `SP >= $09` and `T = 0`. `T = 1` is OUT OF
+  CONTRACT (as for slots `$42`/`$43`): the `ORA` that derives `N/Z` after
+  `PLP` is a normal immediate `ORA` only with `T = 0`; with `T = 1` the
+  HuC6280 memory-to-memory mode can redirect it to a zero-page address.
 
 ## 3. Evidence
 

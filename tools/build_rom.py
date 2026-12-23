@@ -675,6 +675,15 @@ def verify_bank(bank: bytes, overridden: set[int] | None = None, dbg: dict | Non
         raise ValueError(
             f'logo call target ${logo_target:04X} outside LOGO_CALL window '
             f'($E100-$E7FF or $F000-$FFF5)')
+    if logo_target is not None and dbg is not None:
+        # Coarse range check is not enough: $F000-$FFF5 also covers BOOT and
+        # OVERRIDES_HI, so an exact linked-entry check rejects a call into any
+        # other routine. "logo_display_call" is the LOGO_CALL wrapper entry.
+        linked = next((int(sym['val'], 0) for sym in dbg.get('sym', [])
+                       if sym.get('name') == 'logo_display_call' and 'val' in sym), None)
+        if linked is not None and logo_target != linked:
+            raise ValueError(
+                f'logo call target ${logo_target:04X} != linked LOGO_CALL entry ${linked:04X}')
     if overridden:  # stubs and table are sound; now the override bodies (structure only)
         if dbg is not None:
             verify_overrides(bank, overridden, dbg, deadline=deadline)
