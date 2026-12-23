@@ -55,9 +55,13 @@ executor は既存の分類（`GENUINE` / `SYNTHETIC` / `NATIVE` / `UNKNOWN`）�
 
 `spec/reference_jsr_gate.json` の恒久ゲートおよびリリースゲートは変更しない。ローカル観測は API の `execution` 状態や `release_eligible` を変更せず、slot "74" を含む全 slot は `BLOCKED` のままである。
 
-## 未解決の配線ギャップ（Lane H）
+## 配線の現状と残る Owner 判断
 
-`GENUINE` 種別の executor は引き続き `GENUINE_EXECUTION_DISABLED` で拒否する。`runner.GenuineExecutor.__call__(state, limits)` の呼び出し規約は、既存の mediated / process-isolation 経路が要求する `(machine, charge, state, limits)` と互換ではない。偽のアダプタを作らず、恒久 JSR ゲートを解錠しない。この配線は Lane H の残作業である。
+`GenuineExecutor` の `__call__` は mediated / process-isolation 経路と同じ呼び出し形 `(machine, charge, state, limits)` を受け、任意の `permit=` / `deadline=` キーワードをそのままラップ対象へ転送する（未指定時は `None`）。ラップ対象の契約はこの形に固定され、`machine` には mediated なメモリ面（呼び出し元が持たない場合は `None`）、`charge` には実行時チャージフック、`state` には entry 状態、`limits` には実効 Limits が渡る。ホストテストはテストダブルの呼び出し可能オブジェクトを `InstructionMeter` と process-isolation 経路に通し、引数の配線と、呼び出し前に拒否が発火することを確認する。
+
+これは配線のみである。`GENUINE` 種別の executor は `runner.ReferenceRunner`、`ExecutionEnvelope`、`ProcessIsolation` のいずれでも `GENUINE_EXECUTION_DISABLED` で無条件に拒否され、上記の呼び出し形が実際に呼ばれることはない。恒久 JSR ゲートとリリースゲートは解錠しない。
+
+**Owner 判断として残るもの**: 本物の実行を有効化するかどうか、有効化する場合の信頼境界・承認条件・実行環境（Issue #173 の enablement 条件）、恒久 JSR ゲートの解錠、および実 ABI 証拠としての扱い。これらは配線作業ではなく、本経路のコードはどれも有効化しない。
 
 ## 本経路が証明しないこと
 

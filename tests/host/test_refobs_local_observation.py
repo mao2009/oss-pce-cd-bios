@@ -23,7 +23,9 @@ from refobs import (  # noqa: E402
     executors,
     isolation,
     local_observation,
+    mediated,
     permit,
+    process_isolation,
     runner,
     sanitize,
 )
@@ -471,6 +473,97 @@ class LocalObservationEnvelopeTests(LocalObservationCase):
         gate = json.loads((ROOT / "spec" / "reference_jsr_gate.json").read_text())
         self.assertEqual(gate["slots"]["74"]["execution"], "BLOCKED")
         self.assertFalse(gate["slots"]["74"]["release_eligible"])
+
+
+class GenuineExecutorWiringTests(LocalObservationCase):
+    """The mediated/child call shape is wired while GENUINE stays refused.
+
+    The wrapped callable is always a TEST DOUBLE; no test here constructs a
+    real genuine executor or enables genuine execution.
+    """
+
+    def genuine(self, call):
+        executor = runner.GenuineExecutor(
+            call,
+            charge_hook=self.policy.charge_hook,
+            mmio_guard=self.policy.mmio_guard,
+        )
+        executor._refobs_executor_id = EXECUTOR
+        return executor
+
+    def authorize(self, limits=Limits()):
+        return self.policy.authorize(
+            slot=SLOT,
+            entry=ENTRY,
+            run_id="run-1",
+            rom_sha256=ROM,
+            bram_image_sha256=self.digest,
+            limits=limits,
+        )
+
+    def test_instruction_meter_delivers_the_mediated_shape_and_keywords(self):
+        self.authorize()
+        received = []
+        returned = observation(instructions=1)
+
+        def call(machine, charge, state, limits, *, permit=None, deadline=None):
+            received.append((machine, charge, state, limits, permit, deadline))
+            return returned
+
+        machine = mediated.MediatedMachine(policy=self.policy)
+        meter = mediated.InstructionMeter(self.policy)
+        state = entry_state()
+        limits = Limits()
+        permit_token = object()
+        deadline_token = object()
+        result = meter.run(
+            self.genuine(call), machine, meter.charge, state, limits,
+            permit=permit_token, deadline=deadline_token,
+        )
+        self.assertIs(result, returned)
+        self.assertEqual(
+            received,
+            [(machine, meter.charge, state, limits, permit_token, deadline_token)],
+        )
+
+    def test_instruction_meter_forwards_none_keywords_when_omitted(self):
+        self.authorize()
+        received = []
+
+        def call(machine, charge, state, limits, *, permit=None, deadline=None):
+            received.append((permit, deadline))
+            return observation(instructions=1)
+
+        meter = mediated.InstructionMeter(self.policy)
+        meter.run(self.genuine(call), None, meter.charge, entry_state(), Limits())
+        self.assertEqual(received, [(None, None)])
+
+    def test_process_isolation_child_path_refuses_before_the_callable(self):
+        calls = []
+
+        def call(machine, charge, state, limits, *, permit=None, deadline=None):
+            calls.append(True)
+            return observation()
+
+        outcome = process_isolation.ProcessIsolation().run(
+            executor=self.genuine(call),
+            state=entry_state(),
+            limits=Limits(max_seconds=1),
+        )
+        self.assertEqual(outcome.abort, process_isolation.ABORT_GENUINE_DISABLED)
+        self.assertIsNone(outcome.process_group)
+        self.assertEqual(calls, [])
+
+    def test_envelope_refuses_the_mediated_genuine_shape_before_the_callable(self):
+        calls = []
+
+        def call(machine, charge, state, limits, *, permit=None, deadline=None):
+            calls.append(True)
+            return observation()
+
+        outcome = self.run_envelope(self.genuine(call))
+        self.assert_abort(outcome, "GENUINE_EXECUTION_DISABLED")
+        self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":
