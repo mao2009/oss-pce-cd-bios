@@ -107,7 +107,7 @@ CD_BASE and does not claim a base-relative interpretation.
 | MPR1 | never remapped; caller must have MPR1 = `$F8` (work RAM/stack) on entry |
 | Argument block `$20F8-$20FF` | read only, never written |
 | Work RAM `$2000-$2022` | transient scratch (zero page `$2000-$201A` plus the READ(6) CDB at `$201D-$2022`), **clobbered** |
-| Stack | balanced on every path; caller SP before the JSR must be >= `$0D` |
+| Stack | balanced on every path; deepest path pushes 15 (`$0F`) bytes below the caller SP (caller JSR 2 + wrapper `php/pha` 2 + wrapper `jsr` 2 + engine `php/phx/phy/pha/pha` 5 + engine `jsr` 2 + `cr_ack` `jsr` 2), so caller SP before the JSR must be >= `$0F`; reserve 3 more for one NMI frame (`$12`) |
 
 The wrapper and engine mask IRQs (`SEI`) for the MPR switch and the bus transfer and restore
 the caller's I on return. NMI is assumed absent (same assumption as the existing multibank

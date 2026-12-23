@@ -24,7 +24,10 @@
 ;   MPR: MPR6 restored; MPR0/MPR3 restored by the engine; MPR1 must map work
 ;        RAM ($F8) on entry (precondition).
 ;   RAM: ZP $2000-$201C is transient scratch (clobbered); arguments only read.
-;   stack: caller SP before the JSR must be >= $0D.
+;   stack: caller SP before the JSR must be >= $0F (deepest path: caller JSR 2 +
+;          wrapper php/pha 2 + wrapper jsr 2 + engine php/phx/phy/pha/pha 5 +
+;          engine jsr cr_ack 2 + cr_ack jsr cr_wait 2 = 15 = $0F bytes).
+;          Reserve 3 more for one NMI frame: caller SP >= $12.
 ;
 ; ABI remains UNVERIFIED and this ROM stays DEV ONLY (release_eligible: false).
 .setcpu "huc6280"
