@@ -187,12 +187,12 @@ def judge(record) -> dict:
 def record_from_api_rows(rows, handler: int, index01: int = INDEX01_LBA) -> dict:
     """Build a judge record from geargrafx_api_probe rows of a jump to $E006 (slot $02)."""
     stuck = len(rows) >= 2 and all(row["pc"] == handler and row["x"] == 2 for row in rows[1:])
-    if not stuck:
-        raise ValueError("slot $02 rows do not show the fail-closed fallback")
     index01 = _int(index01, "fixture_index01_lba")
-    return {"callee": "nonreturning", "fixture_index01_lba": index01,
-            "callee_reason": f"$E006 is the fail-closed fallback: PC stays at ${handler:04X} with X=$02 "
-                             "through cold, +32 steps and warm; no RTS, so nothing after the call is observable"}
+    if stuck:
+        return {"callee": "nonreturning", "fixture_index01_lba": index01,
+                "callee_reason": f"$E006 is the fail-closed fallback: PC stays at ${handler:04X} with X=$02 "
+                                 "through cold, +32 steps and warm; no RTS, so nothing after the call is observable"}
+    return {"callee": "returned", "fixture_index01_lba": index01}
 
 
 if __name__ == "__main__":

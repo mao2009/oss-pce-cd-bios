@@ -17,7 +17,7 @@ Reuses (no large new builder, no logic duplication):
   - tools/build_dev_ipl_loader_bios.py: loader source, bank0 CODE/VECT layout,
     IPL_SEL 16-bit contract, reset/SEI + vector checks, manifest discipline.
   - tools/build_experimental_bios_boot.py: ordered fail-closed patch helpers
-    (_patch_slot02_to_proto, _redirect_slot33_to_body, _redirect_slot03_to_link)
+    (_redirect_slot02_to_proto, _redirect_slot33_to_body, _redirect_slot03_to_link)
     and unified_api_windows (API-area diff must be exactly the three windows).
   - tools/build_rom.py: assemble_api_objects (normal DEV 18 overrides,
     byte-identical) + verify_dev_rom (tamper refusal).
@@ -58,9 +58,9 @@ if __package__:
         CR_FAMILY_SOURCE,
         CR_REJECT_ENTRY,
         CR_TAIL_ENTRY,
-        SLOT02_PATCH_LEN,
+        3,
         _check_cr_common_in_boot,
-        _patch_slot02_to_proto,
+        _redirect_slot02_to_proto,
         _redirect_slot03_to_link,
         _redirect_slot33_to_body,
         unified_api_windows,
@@ -73,9 +73,9 @@ else:
         CR_FAMILY_SOURCE,
         CR_REJECT_ENTRY,
         CR_TAIL_ENTRY,
-        SLOT02_PATCH_LEN,
+        3,
         _check_cr_common_in_boot,
-        _patch_slot02_to_proto,
+        _redirect_slot02_to_proto,
         _redirect_slot03_to_link,
         _redirect_slot33_to_body,
         unified_api_windows,
@@ -467,9 +467,8 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
         api_reference=api_reference.read_bytes() if api_reference else None)
     # Ordered fail-closed patches: slot-$02 first, then slot-$33, then slot-$03
     # (same order and checks as tools/build_experimental_bios_boot.py).
-    patched = _patch_slot02_to_proto(
-        bank_bytes, symbols["api_slot_02"], symbols["api_unimplemented"],
-        symbols["cd_base_proto_entry"])
+    patched = _redirect_slot02_to_proto(
+        bank_bytes, symbols["api_slot_02"], symbols["cd_base_proto_entry"])
     patched = _redirect_slot33_to_body(
         patched, symbols["api_slot_33"], symbols["experimental_slot_33"])
     _check_cr_common_in_boot(bytes(patched), symbols[CR_TAIL_ENTRY],
@@ -484,8 +483,7 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
     if not set(api_diff) <= allowed:
         raise ValueError("G5 image changed the API area outside the "
                          "slot-$02/slot-$33/slot-$03 patch windows")
-    slot02_window = set(range(slot02_addr - 0xE000,
-                              slot02_addr - 0xE000 + SLOT02_PATCH_LEN))
+    slot02_window = set(range(3 * 0x02, 3 * 0x02 + 3))
     slot33_window = set(range(3 * 0x33, 3 * 0x33 + 3))
     slot03_window = set(range(3 * 0x03, 3 * 0x03 + 3))
     if (not (set(api_diff) & slot02_window)
@@ -493,8 +491,8 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
             or not (set(api_diff) & slot03_window)):
         raise ValueError("G5 image is missing a patch window; refusing silent no-op")
     proto = symbols["cd_base_proto_entry"]
-    if bytes(patched[slot02_addr - 0xE000:slot02_addr - 0xE000 + SLOT02_PATCH_LEN]) != \
-            bytes((0x4C, proto & 0xFF, (proto >> 8) & 0xFF, 0xEA, 0xEA)):
+    if bytes(patched[3 * 0x02:3 * 0x02 + 3]) != \
+            bytes((0x4C, proto & 0xFF, (proto >> 8) & 0xFF)):
         raise ValueError("slot-$02 window is not the expected JMP proto+NOP pad")
     slot33_body = symbols["experimental_slot_33"]
     if bytes(patched[3 * 0x33:3 * 0x33 + 3]) != \

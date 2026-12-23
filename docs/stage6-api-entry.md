@@ -26,8 +26,8 @@ bra self
 - `$1E` (EX_GETVER) is the positive control: its DEV body returns, so both
   sentinels are written. This proves dispatch and return work after the IPL
   handoff.
-- `$02` (CD_BASE), `$4A` (KEY_BIOS / EX_MEMOPEN) and `$1D` (BM_FILES) are
-  currently fail-closed stubs. The expected result is a confirmed halt at
+- `$4A` (KEY_BIOS / EX_MEMOPEN) and `$1D` (BM_FILES) are currently fail-closed stubs.
+  `$02` (CD_BASE) is now a linked DEV wrapper (returns; second control). The expected result is a confirmed halt at
   `api_unimplemented` with `X` equal to the slot and both sentinels still
   clear, while the IPL result block shows a clean launch (code 0 / stage 8).
 
@@ -42,7 +42,7 @@ Run: `make stage6-api-entry-integration` (requires `make setup`).
 | Slot | API | Entry | Current result |
 | --- | --- | --- | --- |
 | `$1E` | EX_GETVER (control) | `$E05A` | returns; sentinels `AB CD` |
-| `$02` | CD_BASE | `$E006` | trap `api_unimplemented`, X=`$02`, sentinels `00 00` |
+| `$02` | CD_BASE | `$E006` | returns; sentinels `AB CD` (second control, DEV wrapper) |
 | `$4A` | KEY_BIOS / EX_MEMOPEN | `$E0DE` | trap `api_unimplemented`, X=`$4A`, sentinels `00 00` |
 | `$1D` | BM_FILES | `$E057` | trap `api_unimplemented`, X=`$1D`, sentinels `00 00` |
 

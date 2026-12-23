@@ -62,7 +62,6 @@ REQUIRED = ("experimental_bios_reset", "experimental_bios_init", "experimental_b
 # api_slot_02 fallback (5 bytes: LDX #$02; JMP api_unimplemented) is replaced by
 # JMP cd_base_proto_entry + NOP pad. NOT a genuine ABI, NOT compatible,
 # release_eligible=False.
-SLOT02_PATCH_LEN = 5
 _PROTO_PATCH_LABELS = ("api_slot_02", "api_unimplemented", "cd_base_proto_entry")
 # Experimental slot-$33 wiring (Agent B, Issue #61; this image only; normal ROM
 # keeps its nonreturning stub because OVERRIDES ends at $E7FB, 5 bytes below the
@@ -81,6 +80,7 @@ _SLOT33_PATCH_LABELS = ("api_slot_33", "experimental_slot_33")
 # (genuine slot/entry/return semantics stay UNKNOWN/BLOCKED, release_eligible
 # stays False, and cd_read_api_slot_03 stays NOT_IMPLEMENTED).
 _SLOT03_TABLE = 3 * 0x03
+_SLOT02_TABLE = 3 * 0x02
 _SLOT03_PATCH_LABELS = ("api_slot_03", "cd_read_link_entry")
 # Experimental slot-$4A wiring (Issue #84; this image only when selected; normal
 # ROM keeps its nonreturning $4A fallback stub, and the 2-base builder default
@@ -245,19 +245,19 @@ def _patch_slot02_to_proto(bank: bytes, slot02_addr: int, unimpl_addr: int, prot
                         ("cd_base_proto_entry", proto_addr)):
         if type(addr) is not int or not 0xE000 <= addr <= 0xFFFF:
             raise ValueError(f"{name} address {addr!r} outside BIOS window $E000-$FFFF")
-    if not 0xE100 <= slot02_addr <= 0xFFF6 - SLOT02_PATCH_LEN:
+    if not 0xE100 <= slot02_addr <= 0xFFF6 - 3:
         raise ValueError(f"api_slot_02 at ${slot02_addr:04X} outside FALLBACK/code area")
     if not 0xE100 <= proto_addr <= 0xFFF6:
         raise ValueError(f"cd_base_proto_entry at ${proto_addr:04X} outside bank0 body")
     off = slot02_addr - 0xE000
-    if off + SLOT02_PATCH_LEN > len(bank):
+    if off + 3 > len(bank):
         raise ValueError("api_slot_02 offset outside bank")
     before = bytes((0xA2, 0x02, 0x4C, unimpl_addr & 0xFF, (unimpl_addr >> 8) & 0xFF))
-    if bytes(bank[off:off + SLOT02_PATCH_LEN]) != before:
+    if bytes(bank[off:off + 3]) != before:
         raise ValueError(f"pre-patch bytes at ${slot02_addr:04X} are not the slot-02 fallback sequence")
     after = bytes((0x4C, proto_addr & 0xFF, (proto_addr >> 8) & 0xFF, 0xEA, 0xEA))
     patched = bytearray(bank)
-    patched[off:off + SLOT02_PATCH_LEN] = after
+    patched[off:off + 3] = after
     return bytes(patched)
 
 
@@ -313,6 +313,32 @@ def _redirect_slot03_to_link(bank: bytes, slot03_stub: int, link_entry: int) -> 
     body_off = link_entry - 0xE000
     if bytes(out[body_off:body_off + 2]) != bytes((0x08, 0x48)):  # PHP, PHA
         raise ValueError("experimental slot $03 link does not start with the link prologue")
+    return bytes(out)
+
+
+def _redirect_slot02_to_proto(bank: bytes, slot02_stub: int, proto_entry: int) -> bytes:
+    """Return bank with the $E006 table entry redirected from stub to proto. Fail-closed.
+
+    Modeled on _redirect_slot03_to_link: the table must still hold the linked
+    fallback stub (JMP api_slot_02), and proto_entry must sit in BOOT and start
+    with the proto's PHP/PHA prologue.
+    """
+    for name, addr in (("api_slot_02", slot02_stub), ("cd_base_proto_entry", proto_entry)):
+        if type(addr) is not int or not 0xE000 <= addr <= 0xFFFF:
+            raise ValueError(f"{name} address {addr!r} outside BIOS window $E000-$FFFF")
+    if not 0xE100 <= slot02_stub < 0xFFF6:
+        raise ValueError(f"slot $02 fallback stub ${slot02_stub:04X} outside bank0 body")
+    if not 0xF000 <= proto_entry < 0xFFF6:
+        raise ValueError(f"experimental slot $02 proto ${proto_entry:04X} outside the BOOT region")
+    out = bytearray(bank)
+    want_stub = bytes((0x4C, slot02_stub & 0xFF, slot02_stub >> 8))
+    if bytes(out[_SLOT02_TABLE:_SLOT02_TABLE + 3]) != want_stub:
+        raise ValueError("slot $02 table entry is not the linked fallback stub; "
+                         "refusing to redirect an unexpected table")
+    out[_SLOT02_TABLE:_SLOT02_TABLE + 3] = bytes((0x4C, proto_entry & 0xFF, proto_entry >> 8))
+    body_off = proto_entry - 0xE000
+    if bytes(out[body_off:body_off + 2]) != bytes((0x08, 0x48)):  # PHP, PHA
+        raise ValueError("experimental slot $02 proto does not start with the proto prologue")
     return bytes(out)
 
 
@@ -588,16 +614,13 @@ def _redirect_slot2b_to_body(bank: bytes, slot2b_stub: int, rcroff_entry: int) -
 def unified_api_windows(slot02_addr: int) -> set:
     """File offsets in the first 4 KiB allowed to differ from the normal DEV ROM.
 
-    Exactly the slot-$02 5-byte fallback window plus the slot-$33 3-byte table
-    redirect plus the slot-$03 3-byte table redirect. Pure and fail-closed:
-    bad addresses or overlapping windows fail.
+    Exactly the slot-$02 3-byte table redirect plus the slot-$33 3-byte table
+    redirect plus the slot-$03 3-byte table redirect. Pure and fail-closed.
     """
-    if type(slot02_addr) is not int or not 0xE100 <= slot02_addr <= 0xFFF6 - SLOT02_PATCH_LEN:
-        raise ValueError(f"api_slot_02 at {slot02_addr!r} outside FALLBACK/code area")
-    windows = set(range(slot02_addr - 0xE000, slot02_addr - 0xE000 + SLOT02_PATCH_LEN))
+    windows = set(range(_SLOT02_TABLE, _SLOT02_TABLE + 3))
     windows |= set(range(_SLOT33_TABLE, _SLOT33_TABLE + 3))
     windows |= set(range(_SLOT03_TABLE, _SLOT03_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3:
+    if len(windows) != 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03 patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -611,7 +634,7 @@ def unified_api_windows_4a(slot02_addr: int) -> set:
     """
     windows = set(unified_api_windows(slot02_addr))
     windows |= set(range(_SLOT4A_TABLE, _SLOT4A_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$4A patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -625,7 +648,7 @@ def unified_api_windows_25(slot02_addr: int) -> set:
     """
     windows = set(unified_api_windows(slot02_addr))
     windows |= set(range(_SLOT25_TABLE, _SLOT25_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$25 patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -638,7 +661,7 @@ def unified_api_windows_4a_25(slot02_addr: int) -> set:
     """
     windows = set(unified_api_windows_4a(slot02_addr))
     windows |= set(range(_SLOT25_TABLE, _SLOT25_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$4A/slot-$25 patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -652,7 +675,7 @@ def unified_api_windows_24(slot02_addr: int) -> set:
     """
     windows = set(unified_api_windows(slot02_addr))
     windows |= set(range(_SLOT24_TABLE, _SLOT24_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$24 patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -661,7 +684,7 @@ def unified_api_windows_4a_24(slot02_addr: int) -> set:
     """File offsets allowed to differ when $4A and $24 bodies are wired."""
     windows = set(unified_api_windows_4a(slot02_addr))
     windows |= set(range(_SLOT24_TABLE, _SLOT24_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$4A/slot-$24 patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -670,7 +693,7 @@ def unified_api_windows_25_24(slot02_addr: int) -> set:
     """File offsets allowed to differ when $25 and $24 bodies are wired."""
     windows = set(unified_api_windows_25(slot02_addr))
     windows |= set(range(_SLOT24_TABLE, _SLOT24_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$25/slot-$24 patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -679,7 +702,7 @@ def unified_api_windows_4a_25_24(slot02_addr: int) -> set:
     """File offsets allowed to differ when $4A, $25 and $24 are wired."""
     windows = set(unified_api_windows_4a_25(slot02_addr))
     windows |= set(range(_SLOT24_TABLE, _SLOT24_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$4A/slot-$25/slot-$24 patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -687,7 +710,7 @@ def unified_api_windows_36(slot02_addr: int) -> set:
     """File offsets allowed to differ when the experimental $36 body is wired."""
     windows = set(unified_api_windows(slot02_addr))
     windows |= set(range(_SLOT36_TABLE, _SLOT36_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$36 patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -696,7 +719,7 @@ def unified_api_windows_4a_36(slot02_addr: int) -> set:
     """File offsets allowed to differ when $4A and $36 bodies are wired."""
     windows = set(unified_api_windows_4a(slot02_addr))
     windows |= set(range(_SLOT36_TABLE, _SLOT36_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$4A/slot-$36 patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -705,7 +728,7 @@ def unified_api_windows_25_36(slot02_addr: int) -> set:
     """File offsets allowed to differ when $25 and $36 bodies are wired."""
     windows = set(unified_api_windows_25(slot02_addr))
     windows |= set(range(_SLOT36_TABLE, _SLOT36_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$25/slot-$36 patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -714,7 +737,7 @@ def unified_api_windows_4a_25_36(slot02_addr: int) -> set:
     """File offsets allowed to differ when $4A, $25 and $36 are wired."""
     windows = set(unified_api_windows_4a_25(slot02_addr))
     windows |= set(range(_SLOT36_TABLE, _SLOT36_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$4A/slot-$25/slot-$36 patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -723,7 +746,7 @@ def unified_api_windows_24_36(slot02_addr: int) -> set:
     """File offsets allowed to differ when $24 and $36 bodies are wired."""
     windows = set(unified_api_windows_24(slot02_addr))
     windows |= set(range(_SLOT36_TABLE, _SLOT36_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$24/slot-$36 patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -732,7 +755,7 @@ def unified_api_windows_4a_24_36(slot02_addr: int) -> set:
     """File offsets allowed to differ when $4A, $24 and $36 bodies are wired."""
     windows = set(unified_api_windows_4a_24(slot02_addr))
     windows |= set(range(_SLOT36_TABLE, _SLOT36_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$4A/slot-$24/slot-$36 patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -741,7 +764,7 @@ def unified_api_windows_25_24_36(slot02_addr: int) -> set:
     """File offsets allowed to differ when $25, $24 and $36 bodies are wired."""
     windows = set(unified_api_windows_25_24(slot02_addr))
     windows |= set(range(_SLOT36_TABLE, _SLOT36_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$25/slot-$24/slot-$36 patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -750,7 +773,7 @@ def unified_api_windows_4a_25_24_36(slot02_addr: int) -> set:
     """File offsets allowed to differ when $4A, $25, $24 and $36 are wired."""
     windows = set(unified_api_windows_4a_25_24(slot02_addr))
     windows |= set(range(_SLOT36_TABLE, _SLOT36_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3 + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$4A/slot-$25/slot-$24/slot-$36 patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -759,7 +782,7 @@ def unified_api_windows_35(slot02_addr: int) -> set:
     """File offsets allowed to differ when the experimental $35 body is wired."""
     windows = set(unified_api_windows(slot02_addr))
     windows |= set(range(_SLOT35_TABLE, _SLOT35_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$35 patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -768,7 +791,7 @@ def unified_api_windows_4a_35(slot02_addr: int) -> set:
     """File offsets allowed to differ when $4A and $35 bodies are wired."""
     windows = set(unified_api_windows_4a(slot02_addr))
     windows |= set(range(_SLOT35_TABLE, _SLOT35_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$4A/slot-$35 patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -777,7 +800,7 @@ def unified_api_windows_25_35(slot02_addr: int) -> set:
     """File offsets allowed to differ when $25 and $35 bodies are wired."""
     windows = set(unified_api_windows_25(slot02_addr))
     windows |= set(range(_SLOT35_TABLE, _SLOT35_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$25/slot-$35 patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -786,7 +809,7 @@ def unified_api_windows_4a_25_35(slot02_addr: int) -> set:
     """File offsets allowed to differ when $4A, $25 and $35 are wired."""
     windows = set(unified_api_windows_4a_25(slot02_addr))
     windows |= set(range(_SLOT35_TABLE, _SLOT35_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$4A/slot-$25/slot-$35 patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -795,7 +818,7 @@ def unified_api_windows_24_35(slot02_addr: int) -> set:
     """File offsets allowed to differ when $24 and $35 bodies are wired."""
     windows = set(unified_api_windows_24(slot02_addr))
     windows |= set(range(_SLOT35_TABLE, _SLOT35_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$24/slot-$35 patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -804,7 +827,7 @@ def unified_api_windows_4a_24_35(slot02_addr: int) -> set:
     """File offsets allowed to differ when $4A, $24 and $35 bodies are wired."""
     windows = set(unified_api_windows_4a_24(slot02_addr))
     windows |= set(range(_SLOT35_TABLE, _SLOT35_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$4A/slot-$24/slot-$35 patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -813,7 +836,7 @@ def unified_api_windows_25_24_35(slot02_addr: int) -> set:
     """File offsets allowed to differ when $25, $24 and $35 bodies are wired."""
     windows = set(unified_api_windows_25_24(slot02_addr))
     windows |= set(range(_SLOT35_TABLE, _SLOT35_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$25/slot-$24/slot-$35 patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -822,7 +845,7 @@ def unified_api_windows_4a_25_24_35(slot02_addr: int) -> set:
     """File offsets allowed to differ when $4A, $25, $24 and $35 are wired."""
     windows = set(unified_api_windows_4a_25_24(slot02_addr))
     windows |= set(range(_SLOT35_TABLE, _SLOT35_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3 + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$4A/slot-$25/slot-$24/slot-$35 patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -831,7 +854,7 @@ def unified_api_windows_36_35(slot02_addr: int) -> set:
     """File offsets allowed to differ when $36 and $35 bodies are wired."""
     windows = set(unified_api_windows_36(slot02_addr))
     windows |= set(range(_SLOT35_TABLE, _SLOT35_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$36/slot-$35 patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -840,7 +863,7 @@ def unified_api_windows_4a_36_35(slot02_addr: int) -> set:
     """File offsets allowed to differ when $4A, $36 and $35 bodies are wired."""
     windows = set(unified_api_windows_4a_36(slot02_addr))
     windows |= set(range(_SLOT35_TABLE, _SLOT35_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$4A/slot-$36/slot-$35 patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -849,7 +872,7 @@ def unified_api_windows_25_36_35(slot02_addr: int) -> set:
     """File offsets allowed to differ when $25, $36 and $35 bodies are wired."""
     windows = set(unified_api_windows_25_36(slot02_addr))
     windows |= set(range(_SLOT35_TABLE, _SLOT35_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$25/slot-$36/slot-$35 patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -858,7 +881,7 @@ def unified_api_windows_4a_25_36_35(slot02_addr: int) -> set:
     """File offsets allowed to differ when $4A, $25, $36 and $35 are wired."""
     windows = set(unified_api_windows_4a_25_36(slot02_addr))
     windows |= set(range(_SLOT35_TABLE, _SLOT35_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3 + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$4A/slot-$25/slot-$36/slot-$35 patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -867,7 +890,7 @@ def unified_api_windows_24_36_35(slot02_addr: int) -> set:
     """File offsets allowed to differ when $24, $36 and $35 bodies are wired."""
     windows = set(unified_api_windows_24_36(slot02_addr))
     windows |= set(range(_SLOT35_TABLE, _SLOT35_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$24/slot-$36/slot-$35 patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -876,7 +899,7 @@ def unified_api_windows_4a_24_36_35(slot02_addr: int) -> set:
     """File offsets allowed to differ when $4A, $24, $36 and $35 bodies are wired."""
     windows = set(unified_api_windows_4a_24_36(slot02_addr))
     windows |= set(range(_SLOT35_TABLE, _SLOT35_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3 + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$4A/slot-$24/slot-$36/slot-$35 patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -885,7 +908,7 @@ def unified_api_windows_25_24_36_35(slot02_addr: int) -> set:
     """File offsets allowed to differ when $25, $24, $36 and $35 bodies are wired."""
     windows = set(unified_api_windows_25_24_36(slot02_addr))
     windows |= set(range(_SLOT35_TABLE, _SLOT35_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3 + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$25/slot-$24/slot-$36/slot-$35 patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -894,7 +917,7 @@ def unified_api_windows_4a_25_24_36_35(slot02_addr: int) -> set:
     """File offsets allowed to differ when $4A, $25, $24, $36 and $35 are wired."""
     windows = set(unified_api_windows_4a_25_24_36(slot02_addr))
     windows |= set(range(_SLOT35_TABLE, _SLOT35_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3 + 3 + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3 + 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$4A/slot-$25/slot-$24/slot-$36/slot-$35 patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -908,7 +931,7 @@ def unified_api_windows_2c(slot02_addr: int) -> set:
     """
     windows = set(unified_api_windows(slot02_addr))
     windows |= set(range(_SLOT2C_TABLE, _SLOT2C_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$2C patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -917,7 +940,7 @@ def unified_api_windows_4a_25_24_36_35_2c(slot02_addr: int) -> set:
     """File offsets allowed to differ when $4A, $25, $24, $36, $35 and $2C are wired."""
     windows = set(unified_api_windows_4a_25_24_36_35(slot02_addr))
     windows |= set(range(_SLOT2C_TABLE, _SLOT2C_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3 + 3 + 3 + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3 + 3 + 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$4A/slot-$25/slot-$24/slot-$36/slot-$35/slot-$2C patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -931,7 +954,7 @@ def unified_api_windows_2b(slot02_addr: int) -> set:
     """
     windows = set(unified_api_windows(slot02_addr))
     windows |= set(range(_SLOT2B_TABLE, _SLOT2B_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$2B patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -940,7 +963,7 @@ def unified_api_windows_4a_25_24_36_35_2c_2b(slot02_addr: int) -> set:
     """File offsets allowed to differ when $4A, $25, $24, $36, $35, $2C and $2B are wired (full ExpG)."""
     windows = set(unified_api_windows_4a_25_24_36_35_2c(slot02_addr))
     windows |= set(range(_SLOT2B_TABLE, _SLOT2B_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3 + 3 + 3 + 3 + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3 + 3 + 3 + 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$4A/slot-$25/slot-$24/slot-$36/slot-$35/slot-$2C/slot-$2B patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -949,7 +972,7 @@ def unified_api_windows_2c_2b(slot02_addr: int) -> set:
     """File offsets allowed to differ when $2C and $2B are wired ($2C->$2B chain)."""
     windows = set(unified_api_windows_2c(slot02_addr))
     windows |= set(range(_SLOT2B_TABLE, _SLOT2B_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$2C/slot-$2B patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -963,7 +986,7 @@ def unified_api_windows_2a(slot02_addr: int) -> set:
     """
     windows = set(unified_api_windows(slot02_addr))
     windows |= set(range(_SLOT2A_TABLE, _SLOT2A_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$2A patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -972,7 +995,7 @@ def unified_api_windows_2c_2b_2a(slot02_addr: int) -> set:
     """File offsets allowed to differ when $2C, $2B and $2A are wired (CR chain)."""
     windows = set(unified_api_windows_2c_2b(slot02_addr))
     windows |= set(range(_SLOT2A_TABLE, _SLOT2A_TABLE + 3))
-    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3 + 3 + 3:
+    if len(windows) != 3 + 3 + 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$2C/slot-$2B/slot-$2A patch windows overlap; refusing ambiguous wiring")
     return windows
 
@@ -1262,9 +1285,8 @@ def build_experimental_bios_boot(original_path: Path, output: Path, mode="debug"
     if any(n not in slot03_addrs for n in _SLOT03_PATCH_LABELS):
         raise ValueError(f"experimental slot-03 patch symbols missing: {_SLOT03_PATCH_LABELS}")
     # Ordered fail-closed patches: slot-$02 first, then slot-$33, then slot-$03.
-    patched = _patch_slot02_to_proto(bank_bytes, patch_addrs["api_slot_02"],
-                                     patch_addrs["api_unimplemented"],
-                                     patch_addrs["cd_base_proto_entry"])
+    patched = _redirect_slot02_to_proto(bank_bytes, patch_addrs["api_slot_02"],
+                                        patch_addrs["cd_base_proto_entry"])
     patched = _redirect_slot33_to_body(patched, slot33_addrs["api_slot_33"],
                                        slot33_addrs["experimental_slot_33"])
     patched = _redirect_slot03_to_link(patched, slot03_addrs["api_slot_03"],
@@ -1306,16 +1328,16 @@ def build_experimental_bios_boot(original_path: Path, output: Path, mode="debug"
     if not set(api_diff) <= allowed:
         raise ValueError("experimental image changed the API area outside the "
                          "slot-$02/slot-$33/slot-$03 patch windows")
-    slot02_window = set(range(slot02_addr - 0xE000, slot02_addr - 0xE000 + SLOT02_PATCH_LEN))
+    slot02_window = set(range(_SLOT02_TABLE, _SLOT02_TABLE + 3))
     slot33_window = set(range(_SLOT33_TABLE, _SLOT33_TABLE + 3))
     slot03_window = set(range(_SLOT03_TABLE, _SLOT03_TABLE + 3))
     if (not (set(api_diff) & slot02_window) or not (set(api_diff) & slot33_window)
             or not (set(api_diff) & slot03_window)):
         raise ValueError("experimental image is missing a unified patch window; "
                          "refusing a silent no-op")
-    if bytes(data[slot02_addr - 0xE000:slot02_addr - 0xE000 + SLOT02_PATCH_LEN]) != \
+    if bytes(data[_SLOT02_TABLE:_SLOT02_TABLE + 3]) != \
             bytes((0x4C, patch_addrs["cd_base_proto_entry"] & 0xFF,
-                   (patch_addrs["cd_base_proto_entry"] >> 8) & 0xFF, 0xEA, 0xEA)):
+                   (patch_addrs["cd_base_proto_entry"] >> 8) & 0xFF)):
         raise ValueError("slot-$02 window is not the expected JMP proto+NOP pad")
     if bytes(data[_SLOT33_TABLE:_SLOT33_TABLE + 3]) != \
             bytes((0x4C, slot33_body & 0xFF, (slot33_body >> 8) & 0xFF)):
@@ -1393,7 +1415,7 @@ def build_experimental_bios_boot(original_path: Path, output: Path, mode="debug"
         "cd_base_proto": {"contract": "CD_BASE_PROTO_V1-experimental-only-not-genuine-abi",
                             "slot": "$02", "entry": "$E006",
                             "proto_entry": f"${patch_addrs['cd_base_proto_entry']:04X}",
-                            "patch": {"target": "api_slot_02", "length_bytes": SLOT02_PATCH_LEN,
+                            "patch": {"target": "api_slot_02", "length_bytes": 3,
                                       "before": "ldx #$02; jmp api_unimplemented",
                                       "after": f"jmp ${patch_addrs['cd_base_proto_entry']:04X} + NOP pad"},
                             "assumption": ("EXPERIMENTAL processing: LBA/index/state/MPR/RAM handling "

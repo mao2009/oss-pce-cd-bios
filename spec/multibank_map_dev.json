@@ -65,7 +65,8 @@
         "data": "src/bank2/data_cd_read.s"
       },
       "entries": [
-        "cd_read_engine"
+        "cd_read_engine",
+        "cd_base_entry"
       ]
     },
     "3": {

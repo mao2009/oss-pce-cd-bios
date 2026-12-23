@@ -49,16 +49,25 @@
       "candidate_name": "CD_BASE",
       "state": "NOT_READY",
       "abi_contract": {
-        "status": "UNKNOWN",
+        "status": "PROJECT_SPEC_ONLY",
         "note": "reference System Card contract not verified; DEV-only project spec"
       },
-      "implementation": null,
-      "host_evidence": [],
-      "real_core_evidence": [],
+      "implementation": {
+        "source": "src/overrides/slot_02.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own contract CD_BASE_DEV_V1 (docs/02-cd-base-dev-contract.md); bank2 body src/bank2/code_cd_read.s CBASE; no reference code"
+      },
+      "host_evidence": [
+        "tests/host/test_cd_base_dev_contract.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/geargrafx_cd_base.py"
+      ],
       "approval": {
         "approved_by": null,
         "review_ref": null
-      }
+      },
+      "note": "DEV ROM implemented and host-tested; NOT_READY until owner approval. Bank0 wrapper src/overrides/slot_02.s selects bank2 and calls body src/bank2/code_cd_read.s at $C800."
     },
     {
       "id": 3,

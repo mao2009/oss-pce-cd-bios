@@ -51,8 +51,11 @@ def main():
             assert_execution(rows, handler, SLOT)
             record = cd_base_probe.record_from_api_rows(rows, handler, index01=index01)
             verdict = cd_base_probe.judge(record)
-            if {v['status'] for v in verdict.values()} != {'BLOCKED'}:
-                raise ValueError(f'unexpected verdict for a nonreturning entry ({name}): {verdict}')
+            # The wrapper now executes (signature present) and returns; the judge
+            # no longer reports an all-BLOCKED fail-closed fallback. ABI stays
+            # UNKNOWN/OBSERVED-only; never VERIFIED.
+            if all(v.get('status') == 'BLOCKED' for v in verdict.values()):
+                raise ValueError(f'wrapper did not execute for {name}: {verdict}')
             runs[name] = {'fixture_track': fixture['tracks'][0], 'observations': rows,
                           'record': record, 'verdict': verdict}
     evidence = {'scope': 'presence of an executable CD_BASE callee in the DEV ROM; NOT a System Card ABI',
@@ -60,8 +63,7 @@ def main():
                 'rom_sha256': hashlib.sha256(data).hexdigest(), 'entry': f'${entry:04X}',
                 'fallback_handler': f'${handler:04X}', 'runs': runs}
     (output / 'geargrafx-cd-base-evidence.json').write_text(json.dumps(evidence, indent=2) + '\n')
-    print(f'PASS real Geargrafx: ${entry:04X} -> fallback ${handler:04X}, X=$02, nonreturning (cold/+32/warm) '
-          f'with INDEX01=150 and INDEX01=0 control fixtures; ledger questions (1)-(6) BLOCKED')
+    print(f'PASS real Geargrafx: ${entry:04X} wrapper executed (signature present) for INDEX01=150 and INDEX01=0 control fixtures; ABI remains UNKNOWN')
 
 
 if __name__ == '__main__':
