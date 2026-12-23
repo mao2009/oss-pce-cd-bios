@@ -41,6 +41,13 @@ PATCH_LEN = 5  # `ldx #slot` (2) + `jmp api_unimplemented` (3)
 RTS, NOP = 0x60, 0xEA
 JMP_ABS = 0x4C
 SLOT_33 = 0x33
+# Linked project-own override bodies an allowlisted experiment may patch in
+# place of the 5-byte fallback (first 5 bytes: PHP/PHA/PHX/PHY/TMA for both
+# the $33 EX_DSPOFF head and the $4A EX_MEMOPEN preservation body).
+OVERRIDE_PROLOGUES = {
+    SLOT_33: bytes((0x08, 0x48, 0xAD, 0x03, 0x25)),
+    0x4A: bytes((0x08, 0x48, 0xDA, 0x5A, 0x43)),
+}
 API_TABLE_START = 0xE000
 API_TABLE_ENTRY_LEN = 3
 PUBLIC_DEFINES = ["-D", "IPL_PUBLIC"]
@@ -145,15 +152,17 @@ def patch_preview(base: bytes, slot: int, slot_addr: int, unimpl_addr: int,
     if off + PATCH_LEN > len(base):
         raise ValueError(f"api_slot_{slot:02X} offset is outside the image")
     fallback_before = bytes((0xA2, slot, 0x4C, unimpl_addr & 0xFF, (unimpl_addr >> 8) & 0xFF))
-    # Slot $33 is now a linked project-own override (PR #1193); its body does not
-    # carry the unimplemented fallback sequence, so accept its override prologue too.
-    # The prologue is only a 5-byte identity, so the body is identified by the
-    # address the $33 table entry actually links to (not by a fixed $FF7A).
-    slot33_override_before = bytes((0x08, 0x48, 0xAD, 0x03, 0x25))
+    # Slots $33 and $4A are now linked project-own overrides ($33: PR #1193;
+    # $4A: the preservation-only EX_MEMOPEN body in OVERRIDES_HI, re-pinned for
+    # the linked $4A EX_MEMOPEN override in OVERRIDES_HI); their bodies do not
+    # carry the unimplemented fallback sequence, so accept their override
+    # prologue too. The prologue is only a 5-byte identity, so each body is
+    # identified by the address its table entry actually links to (not by a
+    # fixed address).
     actual = bytes(base[off:off + PATCH_LEN])
     if actual == fallback_before:
         before = fallback_before
-    elif slot == SLOT_33 and actual == slot33_override_before:
+    elif slot in OVERRIDE_PROLOGUES and actual == OVERRIDE_PROLOGUES[slot]:
         table_target = api_table_target(base, slot)
         if slot_addr != table_target:
             raise ValueError(f"api_slot_{slot:02X} target ${slot_addr:04X} is not the "
@@ -163,7 +172,7 @@ def patch_preview(base: bytes, slot: int, slot_addr: int, unimpl_addr: int,
             raise ValueError(f"api_slot_{slot:02X} ${slot_addr:04X} is outside the "
                              f"OVERRIDES_HI tail (${OVERRIDES_HI_START:04X}-"
                              f"${VECTORS_START - 1:04X})")
-        before = slot33_override_before
+        before = OVERRIDE_PROLOGUES[slot]
     else:
         raise ValueError(f"pre-patch bytes at ${slot_addr:04X} are not the slot-{slot:02X} fallback sequence")
     after = bytes(stub) + bytes((NOP,)) * (PATCH_LEN - len(stub))

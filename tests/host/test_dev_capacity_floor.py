@@ -284,6 +284,13 @@ class DevCapacityFloorTests(unittest.TestCase):
     def test_new_override_can_live_in_overrides_hi(self):
         """A NEW body in OVERRIDES_HI grows the tail, never the $E800-bounded OVERRIDES area."""
         root = self._synthetic_root("hi-root", body=" nop\n" * 15 + " rts\n", segment="OVERRIDES_HI")
+        # re-pinned for the linked $4A EX_MEMOPEN override in OVERRIDES_HI: the
+        # real tree fills OVERRIDES_HI exactly ($FF7A-$FFF5), so the synthetic
+        # root drops the DEV-only $47 body (the same body G5 excludes for
+        # capacity) to make room for this test's 16 B fixture body. The policy
+        # under test (a NEW body grows the tail, never the $E800-bounded
+        # OVERRIDES area) is unchanged.
+        (root / "src" / "overrides" / "slot_47.s").unlink()
         out = self.folder / "hi-out"
         rom = build(out, root=root).read_bytes()
         segments = parse_dev_map_segments((out / "dev.map").read_text())

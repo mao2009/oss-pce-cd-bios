@@ -181,8 +181,10 @@ def build_ipl_loader_g5_4a_simulated(
     unimpl_addr = addrs["api_unimplemented"]
     if not 0xE000 <= slot_addr <= 0xFFFF:
         raise ValueError("BLOCKED: api_slot_4A outside BIOS window")
-    # The $4A TABLE entry ($E0DE) must still point at the fallback (G5 leaves
-    # $4A unwired by design; diagnostic patches the fallback only).
+    # The $4A TABLE entry ($E0DE) must still point at api_slot_4A (G5 leaves
+    # the table unwired by design; the diagnostic patches the first 5 bytes at
+    # that label only: the linked preservation body's prologue, re-pinned for
+    # the linked $4A EX_MEMOPEN override in OVERRIDES_HI, formerly the fallback).
     tab_off = TABLE_ENTRY_4A - 0xE000
     want_table = bytes((0x4C, slot_addr & 0xFF, (slot_addr >> 8) & 0xFF))
     if bytes(std_data[tab_off:tab_off + 3]) != want_table:

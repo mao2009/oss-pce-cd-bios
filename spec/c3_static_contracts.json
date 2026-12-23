@@ -86,6 +86,7 @@
       "src/overrides/slot_45.s",
       "src/overrides/slot_46.s",
       "src/overrides/slot_47.s",
+      "src/overrides/slot_4A.s",
       "src/overrides/slot_4F.s",
       "src/trampoline/multibank_dispatcher_41.s",
       "src/trampoline/multibank_dispatcher_4F.s",
@@ -569,6 +570,11 @@
       "transfers": []
     },
     "src/overrides/slot_4F.s": {
+      "role": "api",
+      "tam": [],
+      "transfers": []
+    },
+    "src/overrides/slot_4A.s": {
       "role": "api",
       "tam": [],
       "transfers": []

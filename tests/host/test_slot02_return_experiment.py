@@ -53,9 +53,12 @@ class ProductionWiringGuardTests(unittest.TestCase):
         self.assertIn(0x33, overrides())
         self.assertTrue((ROOT / "src" / "overrides" / "slot_33.s").exists())
 
-    def test_no_slot_4A_override_on_disk(self):
-        self.assertNotIn(0x4A, overrides())
-        self.assertFalse((ROOT / "src" / "overrides" / "slot_4A.s").exists())
+    def test_slot_4A_override_is_the_linked_dev_body(self):
+        # re-pinned for the linked $4A EX_MEMOPEN override in OVERRIDES_HI:
+        # $4A is a normal DEV override now, so the guard keeps its intent by
+        # recording the linked state instead of the old absence.
+        self.assertIn(0x4A, overrides())
+        self.assertTrue((ROOT / "src" / "overrides" / "slot_4A.s").exists())
 
     def test_experiment_stub_lives_outside_overrides(self):
         stub = ROOT / "tests" / "integration" / "slot02_return_stub.s"
@@ -170,6 +173,48 @@ class PatchAccountingTests(unittest.TestCase):
         base = self._base_slot33(0xE300, (0xE300,))
         with self.assertRaises(ValueError):
             patch_preview(base, 0x33, 0xE300, 0xE245, self.STUB)
+
+    # re-pinned for the linked $4A EX_MEMOPEN override in OVERRIDES_HI: the
+    # $4A experiment now patches the linked body's PHP/PHA/PHX/PHY/TMA
+    # prologue (identified by the $E0DE table target) instead of a fallback.
+    SLOT4A_PROLOGUE = bytes((0x08, 0x48, 0xDA, 0x5A, 0x43))
+
+    def _base_slot4a(self, table_target, prologue_at):
+        base = bytearray(0x2000)
+        entry = 3 * 0x4A
+        base[entry:entry + 3] = bytes((0x4C, table_target & 0xFF, table_target >> 8))
+        for addr in prologue_at:
+            base[addr - 0xE000:addr - 0xE000 + 5] = self.SLOT4A_PROLOGUE
+        return bytes(base)
+
+    def test_slot4a_override_accepted_at_table_target(self):
+        body = 0xFFE1
+        base = self._base_slot4a(body, (body,))
+        off, before, after = patch_preview(base, 0x4A, body, 0xE245, self.STUB)
+        self.assertEqual((off, before, after),
+                         (body - 0xE000, self.SLOT4A_PROLOGUE,
+                          bytes((0x60, 0xEA, 0xEA, 0xEA, 0xEA))))
+        patched = apply_patch(base, off, before, after)
+        diffs = [i for i, (a, b) in enumerate(zip(base, patched)) if a != b]
+        self.assertEqual(diffs, list(range(off, off + PATCH_LEN)))
+
+    def test_slot4a_override_false_target_denied(self):
+        # Same 5-byte prologue elsewhere, but the table entry jumps to the
+        # linked body: the prologue alone is not the linked body.
+        base = self._base_slot4a(0xFFE1, (0xFFE1, 0xFF90))
+        with self.assertRaises(ValueError):
+            patch_preview(base, 0x4A, 0xFF90, 0xE245, self.STUB)
+
+    def test_slot4a_override_table_target_outside_overrides_hi_denied(self):
+        base = self._base_slot4a(0xE300, (0xE300,))
+        with self.assertRaises(ValueError):
+            patch_preview(base, 0x4A, 0xE300, 0xE245, self.STUB)
+
+    def test_slot4a_fallback_still_accepted(self):
+        base = bytearray(0x2000)
+        base[0x10A:0x10F] = bytes((0xA2, 0x4A, 0x4C, 0x45, 0xE2))
+        off, before, _after = patch_preview(bytes(base), 0x4A, 0xE10A, 0xE245, self.STUB)
+        self.assertEqual((off, before), (0x10A, bytes((0xA2, 0x4A, 0x4C, 0x45, 0xE2))))
 
 
 class VariantCleanupTests(unittest.TestCase):
