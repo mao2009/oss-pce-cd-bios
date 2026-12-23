@@ -291,3 +291,138 @@ class Slot1DAdapter:
             exit_state.slot != SLOT or exit_state.entry != ENTRY
         ):
             raise Refused("OBSERVATION_IDENTITY_MISMATCH")
+
+
+# --- synthetic in-memory enumeration oracle (Round 44) -----------------------
+#
+# PROJECT-INVENTED test oracle. It models a file directory as an in-memory
+# list and never touches real BRAM or MMIO. It does NOT describe $1D BM_FILES:
+# the real enumeration order, end-of-list condition, capacity limit and fault
+# behaviour all stay UNKNOWN. Its only purpose is to exercise the isolation and
+# fault-injection logic that a future genuine observation must not confuse with
+# callee behaviour.
+
+ENUMERATION_ORACLE_EVIDENCE = "PROJECT-INVENTED"
+#: The oracle establishes no $1D ABI field.
+ENUMERATION_ABI_STATUS = "UNKNOWN"
+
+END_OF_LIST = "END_OF_LIST"
+CAPACITY_LIMIT = "CAPACITY_LIMIT"
+TERMINATION_KINDS = (END_OF_LIST, CAPACITY_LIMIT)
+
+
+@dataclass(frozen=True)
+class SyntheticFileEntry:
+    """One opaque entry of the synthetic directory (not a real BRAM entry).
+
+    ``name`` is an arbitrary token and ``size`` an arbitrary byte count: neither
+    is derived from, nor validated against, the real System Card BRAM format.
+    """
+
+    name: str
+    size: int
+
+    def __post_init__(self) -> None:
+        if type(self.name) is not str or not self.name:
+            raise ValueError("name must be a non-empty str")
+        if type(self.size) is not int or self.size < 0:
+            raise ValueError("size must be a non-negative int")
+
+
+class SyntheticBramFull(Exception):
+    """The synthetic storage capacity was reached (PROJECT-INVENTED)."""
+
+    code = "SYNTHETIC_BRAM_FULL"
+
+
+class SyntheticEnumerationFault(Exception):
+    """Injected fault of the synthetic oracle (PROJECT-INVENTED)."""
+
+    def __init__(self, index: int) -> None:
+        self.index = index
+        super().__init__("SYNTHETIC_ENUMERATION_FAULT")
+
+
+class SyntheticBram:
+    """PROJECT-INVENTED in-memory directory: never real BRAM, never MMIO.
+
+    Entries keep insertion order. ``capacity`` is the synthetic storage limit;
+    :meth:`append` refuses beyond it instead of growing silently.
+    """
+
+    def __init__(self, entries=(), *, capacity: int = 8) -> None:
+        if type(capacity) is not int or capacity < 0:
+            raise ValueError("capacity must be a non-negative int")
+        self._capacity = capacity
+        self._entries: list[SyntheticFileEntry] = []
+        for entry in entries:
+            self.append(entry)
+
+    @property
+    def capacity(self) -> int:
+        return self._capacity
+
+    def append(self, entry: SyntheticFileEntry) -> None:
+        if not isinstance(entry, SyntheticFileEntry):
+            raise ValueError("entry must be SyntheticFileEntry")
+        if len(self._entries) >= self._capacity:
+            raise SyntheticBramFull(self._capacity)
+        self._entries.append(entry)
+
+    def snapshot(self) -> tuple[SyntheticFileEntry, ...]:
+        """Immutable copy of the current directory (used to prove read-only)."""
+        return tuple(self._entries)
+
+    def __len__(self) -> int:
+        return len(self._entries)
+
+
+@dataclass(frozen=True)
+class EnumerationResult:
+    """Synthetic enumeration outcome; these fields are NOT $1D ABI fields."""
+
+    entries: tuple
+    termination: str
+
+    def __post_init__(self) -> None:
+        if type(self.entries) is not tuple:
+            raise ValueError("entries must be a tuple")
+        if self.termination not in TERMINATION_KINDS:
+            raise ValueError("unknown termination")
+
+
+def enumerate_files(
+    bram: SyntheticBram,
+    *,
+    max_entries: int | None = None,
+    fault_after: int | None = None,
+) -> EnumerationResult:
+    """Enumerate a :class:`SyntheticBram` in insertion order (PROJECT-INVENTED).
+
+    - empty BRAM: ``entries=()`` and ``termination=END_OF_LIST``;
+    - order: insertion order;
+    - end-of-list: ``END_OF_LIST`` once every entry was returned;
+    - capacity limit: ``max_entries`` caps the result and the termination is
+      ``CAPACITY_LIMIT`` when entries remain;
+    - read-only: ``bram`` is never mutated;
+    - fault injection: ``fault_after`` raises :class:`SyntheticEnumerationFault`
+      after that many entries and returns nothing (no partial result).
+
+    It is not a model of $1D BM_FILES and establishes no ABI fact.
+    """
+    if not isinstance(bram, SyntheticBram):
+        raise ValueError("bram must be SyntheticBram")
+    if max_entries is not None and (type(max_entries) is not int or max_entries < 0):
+        raise ValueError("max_entries must be a non-negative int or None")
+    if fault_after is not None and (type(fault_after) is not int or fault_after < 0):
+        raise ValueError("fault_after must be a non-negative int or None")
+    # Take the snapshot once: enumeration reads it and never the live store.
+    snapshot = bram.snapshot()
+    out: list[SyntheticFileEntry] = []
+    for index, entry in enumerate(snapshot):
+        if fault_after is not None and index >= fault_after:
+            raise SyntheticEnumerationFault(index)
+        if max_entries is not None and len(out) >= max_entries:
+            return EnumerationResult(tuple(out), CAPACITY_LIMIT)
+        out.append(entry)
+    return EnumerationResult(tuple(out), END_OF_LIST)

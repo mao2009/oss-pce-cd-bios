@@ -63,3 +63,24 @@
 - 純正 BIOS のバイト、逆アセンブル、市販データは載せていない。
 - `spec/api_contracts.json`、`spec/api_slots.json`、`spec/dev_implementations.json`、Makefile、ジャンプテーブル、共有ビルド設定は変更していない。
 - `$1D` を wiring していない（`src/overrides/slot_1D.s` は作成していない）。
+
+## 7. Round 44: 準備したものと、まだ承認が要るもの
+
+状態は変えない: 契約は UNKNOWN、`BLOCKED_ABI`、`release_eligible=false`、実装なし、実行なし。
+以下はすべてホスト側の準備であり、`$1D` callee の証拠ではない。
+
+- 合成 in-memory 列挙 oracle（PROJECT-INVENTED）: `tools/refobs/slots/slot_1d.py` に
+  `SyntheticBram`、`SyntheticFileEntry`、`enumerate_files` を追加した。実 BRAM/MMIO には触れない。
+  `tests/host/test_refobs_slot_1d.py` が、列挙順（挿入順）、終端（`END_OF_LIST`）、空 BRAM、
+  容量上限（`CAPACITY_LIMIT` と保存容量の拒否）、読み取り専用（snapshot 不変）、
+  障害注入（`SyntheticEnumerationFault`、部分結果なし）を試す。
+  これは `$1D` の ABI を記述しない。列挙順・終端条件・容量上限・障害時の振る舞いは UNKNOWN のままである。
+- 真正観測の準備記録: `tools/refobs/observation_plan.py` の `SlotPlan`（`slot-1d`）に、entry state（HYPOTHESIS）、
+  観測項目（レジスタ、フラグ、作業 RAM、MPR、スタック、戻り）、MMIO 許可リスト（空）、
+  禁止範囲（`$1802-$1804`、`$1402-$1403`）、承認後の正確なコマンドを記録した。
+  `validate_slot_plan` は構造だけを検証し、`dry_run_slot_plan` は
+  `GENUINE_EXECUTION_DISABLED` / `NO_APPROVED_EXECUTOR` で拒否する（期待される PASS、実行なし）。
+- `src/overrides/slot_1D.s` は作成していない。JSR ゲートは BLOCKED、permit は NOT_ISSUED のままである。
+
+まだオーナー承認が必要なもの: 実 System Card ROM、使い捨て BRAM イメージ、承認済みエグゼキュータ、
+JSR ゲートの ALLOWED 化、MMIO pre-block（#173）、permit の発行、読取り専用 genuine 観測の承認。

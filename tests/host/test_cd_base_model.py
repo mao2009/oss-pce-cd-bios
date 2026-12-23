@@ -162,5 +162,49 @@ class Range24Tests(unittest.TestCase):
         self.assertFalse(m.fits_read6_lba(-1))
 
 
+class BaseInterpretationBoundaryTests(unittest.TestCase):
+    """Boundary cases named by the ledger's unanswered question (2).
+
+    Host arithmetic only: the three base interpretations are candidate formulas,
+    not callee facts.
+    """
+
+    def test_zero_base_is_absolute_identity(self):
+        for lba in (0, 1, 149, 150, 0xFFFFFF):
+            with self.subTest(lba=lba):
+                self.assertEqual(m.lba_to_block(lba, 0), lba)
+
+    def test_index01_after_base_is_accepted(self):
+        # INDEX 01 = 150: a base at or below the data start leaves a non-negative block.
+        self.assertEqual(m.lba_to_block(150, 0), 150)
+        self.assertEqual(m.lba_to_block(150, 100), 50)
+        self.assertEqual(m.lba_to_block(150, 150), 0)
+
+    def test_index01_before_base_is_rejected_not_wrapped(self):
+        # A base above INDEX 01 would make the block negative; it must reject.
+        with self.assertRaises(ValueError):
+            m.lba_to_block(150, 151)
+        with self.assertRaises(ValueError):
+            m.lba_to_block(0, 150)
+
+    def test_base_at_24bit_maximum(self):
+        self.assertEqual(m.lba_to_block(0xFFFFFF, 0xFFFFFF), 0)
+        with self.assertRaises(ValueError):
+            m.lba_to_block(0xFFFFFE, 0xFFFFFF)
+
+    def test_overflow_is_rejected_not_wrapped(self):
+        with self.assertRaises(ValueError):
+            m.block_to_lba(1, 0xFFFFFF)
+        with self.assertRaises(ValueError):
+            m.block_to_lba(0xFFFFFF, 1)
+        self.assertEqual(m.block_to_lba(0, 0xFFFFFF), 0xFFFFFF)
+
+    def test_base_and_block_must_be_24bit(self):
+        for base, block in ((-1, 0), (0, -1), (0x1000000, 0), (0, 0x1000000)):
+            with self.subTest(base=base, block=block):
+                with self.assertRaises(ValueError):
+                    m.block_to_lba(block, base)
+
+
 if __name__ == "__main__":
     unittest.main()
