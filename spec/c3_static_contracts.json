@@ -58,6 +58,7 @@
       "src/math/ma_mul8s.s",
       "src/math/ma_mul8u.s",
       "src/overrides/slot_01.s",
+      "src/overrides/slot_10.s",
       "src/overrides/slot_1E.s",
       "src/overrides/slot_21.s",
       "src/overrides/slot_22.s",
@@ -885,6 +886,40 @@
         "callers": [
           "src/boot_cd_continue.s"
         ]
+      }
+    },
+    "src/overrides/slot_10.s": {
+      "role": "api",
+      "tam": [
+        {
+          "mask": "0x01",
+          "value": "0xFF",
+          "purpose": "MPR0 = hardware page for the ADPCM control write $180D (IRQ masked by SEI)"
+        },
+        {
+          "mask": "0x01",
+          "value": "restore",
+          "reason": "caller MPR0 saved by TMA #$01 is restored before the poll branch"
+        },
+        {
+          "mask": "0x01",
+          "value": "0xFF",
+          "purpose": "MPR0 = hardware page for each bounded ADPCM status read $180C (IRQ masked by SEI)"
+        },
+        {
+          "mask": "0x01",
+          "value": "restore",
+          "reason": "caller MPR0 saved by TMA #$01 is restored before the poll branch"
+        }
+      ],
+      "transfers": [],
+      "mmio": {
+        "device": "ADPCM status/control",
+        "addresses": [
+          "0x180C",
+          "0x180D"
+        ],
+        "mapping": "window"
       }
     }
   }

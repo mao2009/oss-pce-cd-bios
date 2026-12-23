@@ -30,17 +30,24 @@ reset-to-idle service; it is NOT the reference System Card AD_RESET ABI.
 - **hw**: `$180D <- $80` (reset, play clear); bounded reads of `$180C`. No VDC,
   CD, PSG, joypad or BURAM access.
 - **ram**: none (no zero page, no work RAM, no result block).
-- **window**: `MPR0 = $FF` for the ADPCM registers, restored before return;
-  `SEI` for the bounded body, caller `I` restored by `PLP`. `MPR1` is never
-  written. NMI is assumed absent.
-- **stack**: 4 transient bytes below the JSR return address; caller `SP >= $09`
-  so one 3-byte NMI frame still fits.
+- **window**: `MPR0 = $FF` only inside each short hardware window (one control
+  write, then one status read per poll iteration), and restored before any
+  branch. Each set/read/restore run is straight-line with no label, branch,
+  call or return inside it, as the C3 static MPR contract (`CI-3.02`)
+  requires; the poll branch sits after the restore. `SEI` masks each window
+  and the caller `I` is restored by `PLP`. `MPR1` is never written. NMI is
+  assumed absent.
+- **stack**: `PHP + PHX + PHY` plus one balanced `PHA` inside a window = 4
+  transient bytes at the deepest point, below the JSR return address; caller
+  `SP >= $09` so one 3-byte NMI frame still fits.
 - **bounded**: a 256-iteration counter, never an unbounded wait or self-branch.
 
 ## 3. Evidence
 
 - Host: `tests/host/test_ad_reset_slot10_dev.py` (contract model, source
-  structure, dispatch, ledger and non-promotion guards).
+  structure, dispatch, ledger and non-promotion guards), plus the repository
+  C3 static contracts (`spec/c3_static_contracts.json` classifies
+  `src/overrides/slot_10.s` and declares its two MPR0 windows).
 - Device layer (not this API): `src/ad_reset_idle.s` and the Issue #295
   Geargrafx guest diagnostics.
 - Real core: `tests/integration/geargrafx_dev_adreset.py`
