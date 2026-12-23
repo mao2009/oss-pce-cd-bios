@@ -81,9 +81,18 @@ class SpecAndLedgerData(unittest.TestCase):
         self.assertFalse((OVERRIDES / "slot_02.s").exists())
 
     def test_every_override_file_defines_its_own_slot_symbol(self):
-        # content binding, not a file-existence check: the file must name the symbol of its own slot
+        # content binding, not a file-existence check: the file must name the
+        # symbol of its own slot -- or, for a slot whose main body is banked,
+        # it must be the residual bank0 shared tail declared by the map.
+        import re
+        mb = json.loads((ROOT / "spec" / "multibank_map_dev.json").read_text(encoding="utf-8"))
+        mapped = {int(k, 16) for k in mb.get("slots", {})}
+        shared = set(mb.get("shared_routines", {}).get("bank0", []))
         for slot in implemented_slots():
             text = (OVERRIDES / f"slot_{slot:02X}.s").read_text(encoding="ascii", errors="replace")
+            if slot in mapped and any(re.search(rf"^\s*\.export\b[^\n]*\b{re.escape(name)}\b",
+                                                text, re.M) for name in shared):
+                continue  # residual shared tail; api_slot_XX lives in the bank body
             self.assertIn(f"api_slot_{slot:02X}", text, f"slot {slot:02X}")
 
     def test_boundary_on_the_real_ledger(self):
