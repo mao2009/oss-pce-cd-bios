@@ -734,7 +734,7 @@ def main():
                                'geargrafx_profile': 'separate debugger-enabled source-identical build',
                                'source_archive_sha256': DEPENDENCIES['geargrafx']['sha256']},
                 'api_exit': {'status': 'OBSERVED_ONE_SLOT_ONE_DEV_BODY',
-                             'reason': 'slot $1E EX_GETVER returns the DEV-defined contract; slot $50 runs its WRAM DEV body; the other 79 slots are nonreturning stubs'},
+                             'reason': 'slot $1E EX_GETVER returns the DEV-defined contract; slot $50 runs its WRAM DEV body; slots with a linked override run their project bodies; the remaining slots are nonreturning stubs'},
                 'nmi': {'status': 'NOT_TESTED', 'reason': 'pinned Geargrafx HuC6280 has no NMI input or $FFFC dispatch'}}
     with tempfile.TemporaryDirectory(prefix='pce-api-probe-') as tmp:
         folder = Path(tmp)

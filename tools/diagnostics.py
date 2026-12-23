@@ -67,7 +67,10 @@ def build_probe_images(base, output, mode='debug', root=ROOT):
     traces = output / 'trace-labels.txt'
     traces.write_text(''.join(f'{name} {address:04x}\n' for name, address in sorted(symbols.items())))
     images = {}
-    for name in ('bank', 'call', 'irq1', 'irq2', 'timer', 'ram', 'api_jsr_01', 'api_jsr_03', 'api_jsr_1E'):
+    # api_jsr_03 is not built: slot $03 CD_READ now has a project-defined DEV body
+    # with CD bus waits that this 512-instruction probe cannot bound, and it is not a
+    # reference-measured callee; tests/integration/geargrafx_dev_cdread.py covers it.
+    for name in ('bank', 'call', 'irq1', 'irq2', 'timer', 'ram', 'api_jsr_01', 'api_jsr_1E'):
         data = bytearray(base)
         data[0x800:0x1000] = code[0x800:0x1000]
         for bank, (first, last) in MARKERS.items():
