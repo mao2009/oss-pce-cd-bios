@@ -37,6 +37,8 @@ STEP_BUDGET = 1_000_000      # frozen api probe idle-mode cap
 RESULT = 0x2020               # A, P, X, Y stored here; mode 3 readback at $2024
 ENTRY = 0xE009                # $E000 + 3*$03
 SENTINEL = 0x5A
+CARD_SENTINEL = 0xA5       # written into card RAM before an invalid-bank call
+CARD_RAM_BANK = 0x7F       # Super CD card RAM (Geargrafx maps it at MPR banks $68-$7F)
 DEST = 0x2800
 LBA = 5
 
@@ -48,12 +50,30 @@ def _lda_store(value, address):
     return bytes([0xA9, value, 0x8D, address & 0xFF, address >> 8])
 
 
-def guest(mode, al, ah, bl, bh, cl, ch, dl, *, fill=0, readback_bank=None):
+def _prefill_card_ram(bank, value, count=0x20):
+    """MPR3 := bank, fill `count` bytes at $6000 with value, restore MPR3."""
+    return bytes([0x43, 0x08,               # TMA #$08 (save MPR3)
+                  0x48,                    # PHA
+                  0xA9, bank, 0x53, 0x08,  # LDA #bank; TAM #$08
+                  0xA2, 0x00,              # LDX #0
+                  0xA9, value,             # LDA #value
+                  0x9D, 0x00, 0x60,        # STA $6000,X
+                  0xE8,                    # INX
+                  0xE0, count,             # CPX #count
+                  0xD0, 0xF8,              # BNE -> STA $6000,X
+                  0x68,                    # PLA
+                  0x53, 0x08])             # TAM #$08 (restore MPR3)
+
+
+def guest(mode, al, ah, bl, bh, cl, ch, dl, *, fill=0, prefill_bank=None,
+          readback_bank=None):
     """Reset-replacement guest: sentinel fill, set the argument block, JSR $E009,
     store A/P/X/Y, optional mode-3 readback, halt. Returns the code bytes."""
     code = bytearray([0x78, 0xD8,               # SEI, CLD
                       0xA9, 0xF8, 0x53, 0x02,   # LDA #$F8; TAM #$02 -> MPR1 = work RAM
                       0xA2, 0xFF, 0x9A])        # LDX #$FF; TXS
+    if prefill_bank is not None:
+        code += _prefill_card_ram(prefill_bank, CARD_SENTINEL)
     if fill:
         assert 0 < fill <= 0x100 and fill % 0x100 == 0
         code += bytes([0xA9, 0x00, 0x85, 0x10,  # LDA #$00; STA $10
@@ -230,6 +250,38 @@ def main():
         _case(probe, data, folder, cue, "mode3-1", code, ERR_OK, check_mode3)
         evidence["cases"].append({"case": "mode3-1", "result": "PASS"})
 
+        # mode 3 at the other documented card-RAM region: CD RAM bank $80
+        # ($80-$87 is the 64 KiB CD RAM array). It must not be over-rejected.
+        code = guest(3, 1, 0, 0x80, 0, 0, 0, LBA, readback_bank=0x80)
+        def check_mode3_cdram(phase, ram):
+            if ram[0x2024 - 0x2000:0x2024 - 0x2000 + 32] != expected[:32]:
+                raise ValueError(f"mode3-cdram/{phase}: readback differs")
+        _case(probe, data, folder, cue, "mode3-cdram-80", code, ERR_OK, check_mode3_cdram)
+        evidence["cases"].append({"case": "mode3-cdram-80", "result": "PASS"})
+
+        # mode 3 invalid destination banks: only card RAM ($68-$87) is writable.
+        # A ROM bank (a plain file bank $09 and the engine's own bank $02) must be
+        # refused with error 9 and no card-RAM write; the sentinel written before
+        # the call is read back unchanged through MPR3.
+        for bad_bank in (0x09, 0x02):
+            code = guest(3, 1, 0, bad_bank, 0, 0, 0, LBA,
+                         prefill_bank=CARD_RAM_BANK, readback_bank=CARD_RAM_BANK)
+            def check_bad_bank(phase, ram, bad_bank=bad_bank):
+                window = ram[0x2024 - 0x2000:0x2024 - 0x2000 + 0x20]
+                if window != bytes([CARD_SENTINEL]) * 0x20:
+                    raise ValueError(f"mode3-bank{bad_bank:02x}/{phase}: card RAM changed")
+            _case(probe, data, folder, cue, f"mode3-bank{bad_bank:02x}", code, ERR_BAD,
+                  check_bad_bank)
+            evidence["cases"].append({"case": f"mode3-bank{bad_bank:02x}", "result": "PASS"})
+
+        # Same invalid bank with no media mounted: if the bank check came after the
+        # CD bus access the result would be a bus/select/timeout code, never exactly
+        # error 9. Error 9 here proves the refusal precedes the bus.
+        code = guest(3, 1, 0, 0x09, 0, 0, 0, LBA)
+        _case(probe, data, folder, "-", "mode3-bank-no-media", code, ERR_BAD)
+        evidence["cases"].append({"case": "mode3-bank-no-media", "result": "PASS",
+                                  "note": "error 9 without media proves the bank check precedes the bus"})
+
         # no media: must never report success (A != 0), destination untouched.
         code = guest(0, 100, 0, 0, DEST >> 8, 0, 0, LBA, fill=0x100)
         try:
@@ -279,7 +331,8 @@ def main():
         evidence["cases"].append({"case": "timeout-mutant", "result": "PASS", "observed_a": got_a})
     (args.rom.parent / "geargrafx-dev-cdread-evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
     print("PASS real Geargrafx DEV ROM: CD_READ mode0 (100/zero/edge), mode3 readback, "
-          "unsupported-mode fail-closed, no-media, timeout mutant; 4-sector max is host-model only")
+          "mode3 invalid-bank refusal, unsupported-mode fail-closed, no-media, timeout mutant; "
+          "4-sector max is host-model only")
 
 
 if __name__ == "__main__":

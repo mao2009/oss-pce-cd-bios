@@ -31,6 +31,8 @@ ZP_SCRATCH_END = 0x201C
 MPR3_WINDOW = 0x6000
 SECTOR = 2048
 ENGINE_BANK = 2
+CARD_RAM_FIRST = 0x68       # docs/system-card-rom.md: Super CD expansion $68-$7F
+CARD_RAM_LAST = 0x87       # plus CD RAM $80-$87
 
 
 def plan(dh, al, ah, bl, bh, cl, ch, dl):
@@ -60,7 +62,7 @@ def plan(dh, al, ah, bl, bh, cl, ch, dl):
     if dh == 3:
         if al == 0 or al > 4:
             return dict(result, error=ERR_BAD)
-        if bl in (0x00, ENGINE_BANK, 0xF8, 0xFF):
+        if not CARD_RAM_FIRST <= bl <= CARD_RAM_LAST:
             return dict(result, error=ERR_BAD)
         return dict(result, error=ERR_OK, bus=True, sectors=al,
                     store=al * SECTOR, dest=MPR3_WINDOW, bank=bl)
@@ -110,26 +112,40 @@ class ModeModelTests(unittest.TestCase):
                 got = plan(0, ax & 0xFF, ax >> 8, 0, 0x22, 0, 0, 5)
                 self.assertEqual(got["sectors"], sectors)
 
-    def test_mode3_accepts_one_to_four_sectors_in_a_safe_bank(self):
+    def test_mode3_accepts_one_to_four_sectors_in_a_card_ram_bank(self):
         for al in (1, 2, 3, 4):
             with self.subTest(al=al):
-                got = plan(3, al, 0, 3, 0, 0, 0, 5)
+                got = plan(3, al, 0, 0x7F, 0, 0, 0, 5)
                 self.assertEqual(got["error"], ERR_OK)
                 self.assertEqual(got["dest"], MPR3_WINDOW)
                 self.assertEqual(got["store"], al * SECTOR)
-                self.assertEqual(got["bank"], 3)
+                self.assertEqual(got["bank"], 0x7F)
 
-    def test_mode3_rejects_bad_counts_and_aliasing_banks(self):
+    def test_mode3_destination_bank_is_card_ram_only(self):
+        for bl in (CARD_RAM_FIRST, 0x69, 0x7F, 0x80, CARD_RAM_LAST):
+            with self.subTest(bl=hex(bl)):
+                got = plan(3, 1, 0, bl, 0, 0, 0, 5)
+                self.assertEqual(got["error"], ERR_OK)
+                self.assertTrue(got["bus"])
+                self.assertEqual(got["bank"], bl)
+        # ROM/file banks (including the engine's own bank 2), the bank just below
+        # card RAM, BRAM, work RAM and I/O are not the Super CD RAM window.
+        for bl in (0x00, ENGINE_BANK, 0x09, 0x1F, 0x67, 0x88, 0xF7, 0xF8, 0xFF):
+            with self.subTest(bl=hex(bl)):
+                got = plan(3, 1, 0, bl, 0, 0, 0, 5)
+                self.assertEqual(got["error"], ERR_BAD)
+                self.assertFalse(got["bus"])
+                self.assertEqual(got["store"], 0)
+                self.assertIsNone(got["bank"])
+
+    def test_mode3_rejects_bad_counts(self):
         for al in (0, 5, 0xFF):
             with self.subTest(al=al):
-                self.assertEqual(plan(3, al, 0, 3, 0, 0, 0, 5)["error"], ERR_BAD)
-        for bl in (0x00, ENGINE_BANK, 0xF8, 0xFF):
-            with self.subTest(bl=hex(bl)):
-                self.assertEqual(plan(3, 1, 0, bl, 0, 0, 0, 5)["error"], ERR_BAD)
+                self.assertEqual(plan(3, al, 0, 0x7F, 0, 0, 0, 5)["error"], ERR_BAD)
 
     def test_mode3_ignores_bx(self):
-        a = plan(3, 1, 0, 3, 0x11, 0, 0, 5)
-        b = plan(3, 1, 0, 3, 0xEE, 0, 0, 5)
+        a = plan(3, 1, 0, 0x7F, 0x11, 0, 0, 5)
+        b = plan(3, 1, 0, 0x7F, 0xEE, 0, 0, 5)
         self.assertEqual(a, b)
 
     def test_lba_must_fit_21_bits(self):
@@ -180,11 +196,21 @@ class StaticSourceTests(unittest.TestCase):
         self.assertIn("cmp #$03", text)
         self.assertIn("@bad:", text)
 
-    def test_engine_rejects_aliasing_banks(self):
+    def test_engine_accepts_only_card_ram_destination_banks(self):
         text = ENGINE.read_text(encoding="utf-8")
-        for value in ("#$00", "#2", "#$F8", "#$FF"):
-            self.assertIn(f"cmp {value}", text)
-        self.assertIn("@bank_bad:", text)
+        self.assertRegex(text, r"CARD_RAM_FIRST\s*=\s*\$68")
+        self.assertRegex(text, r"CARD_RAM_LAST\s*=\s*\$87")
+        # The mode-3 bank check is an allowlist of the card-RAM range, performed
+        # before MPR3 is switched to the destination and jumping to error 9.
+        start = text.index("lda ARG_BL")
+        end = text.index("@lba:")
+        check = text[start:end]
+        self.assertIn("cmp #CARD_RAM_FIRST", check)
+        self.assertIn("cmp #CARD_RAM_LAST+1", check)
+        self.assertIn("tam #$08", check)
+        for old_blocklist in ("cmp #$00", "cmp #2", "cmp #$F8", "cmp #$FF"):
+            self.assertNotIn(old_blocklist, check)
+        self.assertRegex(text, r"@bank_bad:\s*\n\s*jmp @bad")
 
     def test_data_unit_holds_the_checked_signature(self):
         # The wrapper compares the low byte at $D000 first, so the data unit must
@@ -249,6 +275,11 @@ class LedgerAndDocTests(unittest.TestCase):
                      "genuine System Card CD_READ ABI",
                      "DEV_CALLABLE", "absolute LBA", "error 9"):
             self.assertIn(item, text)
+
+    def test_contract_doc_lists_the_card_ram_destination_range(self):
+        text = CONTRACT_DOC.read_text(encoding="utf-8")
+        self.assertIn("$68-$87", text)
+        self.assertIn("card RAM", text)
 
 
 if __name__ == "__main__":

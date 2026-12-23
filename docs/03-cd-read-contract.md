@@ -37,7 +37,7 @@ Work-RAM argument block: `$20F8-$20FF` (bank `$F8`, CPU addresses), words low by
 | --- | --- | --- | --- |
 | `$20F8` | `_al` | mode 0: byte count low; mode 3: sector count | SOURCE_CONFIRMED (caller usage) |
 | `$20F9` | `_ah` | mode 0: byte count high | SOURCE_CONFIRMED (caller usage) |
-| `$20FA` | `_bl` | mode 3: destination bank | SOURCE_CONFIRMED (caller usage) |
+| `$20FA` | `_bl` | mode 3: destination bank (card RAM `$68-$87`, §3.2) | SOURCE_CONFIRMED (caller usage) |
 | `$20FB` | `_bh` | mode 0: destination address high | SOURCE_CONFIRMED (caller usage) |
 | `$20FC` | `_cl` | sector number high | SOURCE_CONFIRMED (caller usage) |
 | `$20FD` | `_ch` | sector number middle | SOURCE_CONFIRMED (caller usage) |
@@ -72,8 +72,17 @@ Other items:
 
 * MPR3 (`$6000-$7FFF`) is set to bank `_bl`; `_al` whole sectors are written at the window
   start `$6000` (offset 0). `1 <= _al <= 4` (4 × 2048 = 8192 fits the window).
-* `_bl` is rejected with error 9 if it aliases this routine's own execution (`$00` bank0,
-  `$02` the CD_READ engine bank), work RAM/stack (`$F8`) or the I/O page (`$FF`).
+* `_bl` must be a writable card-RAM bank of the Super CD RAM window, **`$68-$87`**: the
+  192 KiB Super CD expansion (`$68-$7F`) plus the 64 KiB CD RAM (`$80-$87`) listed in
+  [system-card-rom.md](system-card-rom.md) ("Peripheral RAM and IO are outside the ROM
+  image"). The IPL loader maps its MPR2..6 windows to these banks
+  ([635-public-ipl-format.md](635-public-ipl-format.md) §2: DEV MPR bytes must already be
+  `$80..$87`; PUBLIC maps the raw index to `$80 + index`). Any other value - ROM/file banks
+  `$00-$1F` (including bank0 and the CD_READ engine bank `$02`), BRAM `$F7`, work RAM
+  `$F8-$FB`, I/O `$FF` - is refused with **error 9 before any CD bus access**, with no
+  destination write and MPR3 restored. Whether the 192 KiB expansion is physically present
+  is a media/configuration property this routine cannot detect; the DEV target core is
+  configured with 192 KiB card RAM.
 * `_bx` / `_bh` are **not used** by mode 3 (the bank is the destination). The offset inside
   the bank is UNKNOWN in the caller ledger, so this contract fixes it at 0 rather than guess.
 * MPR3 is saved before the switch and restored on every return path.
@@ -102,7 +111,7 @@ CD_BASE and does not claim a base-relative interpretation.
 | C, V, T, D, I | restored from the caller's P; not part of the result |
 | X, Y | preserved |
 | MPR0 | saved, set to `$FF` for the CD I/O window, restored |
-| MPR3 | saved, set to `_bl` only for a validated mode 3 request, restored |
+| MPR3 | saved, set to `_bl` only for a validated mode 3 request (card RAM `$68-$87`), restored |
 | MPR6 | saved by the bank0 wrapper, set to bank 2, restored |
 | MPR1 | never remapped; caller must have MPR1 = `$F8` (work RAM/stack) on entry |
 | Argument block `$20F8-$20FF` | read only, never written |
@@ -167,10 +176,12 @@ any G5 gate.
 * Host contract/model tests: `tests/host/test_cd_read_slot03_dev.py` (model, argument guards,
   static source properties, wrapper/map consistency).
 * Real-core synthetic integration: `tests/integration/geargrafx_dev_cdread.py` (pinned
-  Geargrafx, synthetic disc, DEV ROM). Success mode 0 and mode 3, boundary counts, unsupported
-  mode with an untouched sentinel destination, no-media, error/timeout paths, register/stack
-  preservation. Real-core observations are Geargrafx behaviour, not physical hardware, and not
-  the System Card ABI.
+  Geargrafx, synthetic disc, DEV ROM). Success mode 0 and mode 3, boundary counts, invalid
+  mode-3 destination banks (a ROM bank and the engine's own bank) refused with error 9 and
+  the card-RAM destination read back unchanged, the same invalid bank refused with no media
+  (proving the check precedes the bus), unsupported mode with an untouched sentinel
+  destination, no-media, error/timeout paths, register/stack preservation. Real-core
+  observations are Geargrafx behaviour, not physical hardware, and not the System Card ABI.
 
 ## 10. Non-claims
 
@@ -180,3 +191,6 @@ any G5 gate.
 * No reference BIOS code, no reference execution, no `./rom/` media.
 * Modes `$FE`/`$FF` (VRAM), 1/2/4/5/6, CD_BASE, IRQ-driven transfer, retries and multi-sector
   mode-3 geometry beyond 4 sectors remain UNKNOWN/unimplemented.
+* Whether a Super CD expansion is present at `$68-$7F` cannot be detected here; on a
+  configuration without it those bank numbers are ROM, and a mode-3 transfer there would not
+  be stored even though the routine returns success.

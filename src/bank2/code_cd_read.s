@@ -4,7 +4,7 @@
 ; UNVERIFIED/UNKNOWN) and NOT DEV_CALLABLE (no owner approval). This routine implements
 ; only the caller-ledger modes the project has source descriptions for:
 ;   mode 0 (_dh=0): read _ax bytes from the absolute-LBA sector triple to local RAM _bx.
-;   mode 3 (_dh=3): transfer _al sectors to MPR3 bank _bl (8 KiB window at $6000).
+;   mode 3 (_dh=3): transfer _al sectors to MPR3 card-RAM bank _bl (8 KiB window at $6000).
 ; Every other mode ($FE/$FF VRAM, 1/2/4/5/6) fails closed with error 9 and no bus access.
 ; See docs/03-cd-read-contract.md for the full project-defined contract and non-claims.
 ;
@@ -77,6 +77,14 @@ TMO_HI    = 8
 MPR3_WINDOW = $6000
 SECTOR_BYTES = 2048
 
+; Writable MPR3 destination banks: Super CD card RAM. docs/system-card-rom.md
+; lists CD RAM at banks $80-$87 and the 192 KiB Super CD expansion at $68-$7F;
+; docs/635-public-ipl-format.md shows the IPL loader mapping MPR2..6 to $80..$87.
+; Everything else in this image (ROM/file banks, BRAM, work RAM, I/O) is not the
+; Super CD RAM window.
+CARD_RAM_FIRST = $68
+CARD_RAM_LAST  = $87
+
 
 cd_read_engine:
     php
@@ -122,17 +130,15 @@ cd_read_engine:
     lda #>MPR3_WINDOW
     sta ptr1
     lda ARG_BL
-    ; Reject banks that would alias our own execution (bank0, the engine bank),
-    ; the stack/work RAM (MPR1=$F8) or the I/O page (MPR0=$FF): writing sectors
-    ; there could corrupt this routine or hardware state.
-    cmp #$00
-    beq @bank_bad
-    cmp #2               ; CD_READ_BANK (src/overrides/slot_03.s)
-    beq @bank_bad
-    cmp #$F8
-    beq @bank_bad
-    cmp #$FF
-    beq @bank_bad
+    ; Only card RAM is a writable mode-3 destination (docs/03-cd-read-contract.md):
+    ; CD RAM banks $80-$87 and the Super CD expansion banks $68-$7F. Refuse every
+    ; other bank before any CD bus access: ROM/file banks (including our own bank0
+    ; and engine bank 2), BRAM, work RAM/stack and the I/O page are not writable
+    ; card RAM, and a "successful" transfer into them would be a false success.
+    cmp #CARD_RAM_FIRST
+    bcc @bank_bad
+    cmp #CARD_RAM_LAST+1
+    bcs @bank_bad
     tam #$08             ; MPR3 = destination bank
     jmp @lba
 @bank_bad:
