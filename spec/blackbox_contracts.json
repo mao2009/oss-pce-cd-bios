@@ -5904,11 +5904,11 @@
       "BB_SYNTHETIC_VERIFIED": 0,
       "BB_UNTESTED": 81
     },
-    "dev_impl": 31,
+    "dev_impl": 32,
     "genuine_abi_verified": 0,
     "reference_jsr_allowed": 0,
     "release_eligible": false,
-    "stub_impl": 50,
+    "stub_impl": 49,
     "total": 81
   }
 }

@@ -13,14 +13,14 @@
         "variant": "main",
         "defines": []
       },
-      "sha256": "5624aa7c5494ebed80b14d30c3bbb4645aa082f6cb457cd7a3e734870414dff7",
+      "sha256": "8059f52133865d8abbdb17547568ee18606460311a9e219b2bcecfe6714d3f10",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "python3 tools/build_rom.py --mode debug; build_ipl_loader_bios(original, out, sel=0x0109, mode='debug', variant='main', defines=())",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1269#issuecomment-7798174323"
+        "reference": "Owner Round 44 integration ruling"
       }
     },
     {
