@@ -283,8 +283,9 @@ class BuildMemopen4AHostTests(unittest.TestCase):
         import build_experimental_bios_boot as beb
         base = beb.unified_api_windows(0xE10A)
         ext = beb.unified_api_windows_4a(0xE10A)
-        self.assertEqual(len(base), 5 + 3 + 3)
-        self.assertEqual(len(ext), 5 + 3 + 3 + 3)
+        # Re-pinned for the linked $02 CD_BASE override + G5 table redirect (3 B $02 window).
+        self.assertEqual(len(base), 3 + 3 + 3)
+        self.assertEqual(len(ext), 3 + 3 + 3 + 3)
         self.assertTrue(base < ext)
         self.assertEqual(ext - base, set(range(3 * 0x4A, 3 * 0x4A + 3)))
         # Default entry point unchanged (three windows only).

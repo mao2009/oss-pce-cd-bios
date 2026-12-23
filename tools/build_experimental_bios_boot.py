@@ -7,8 +7,9 @@ original synthetic CUE's INDEX 01), then reuses this repository's synthetic-only
 and payload-handoff diagnostics. It does not parse a TOC and does not consume private ROM media.
 
 Unified REAL processing (experimental image only; normal DEV ROM untouched):
-  slot $02: api_slot_02 fallback (5 bytes: LDX #$02; JMP api_unimplemented) is
-    replaced by JMP cd_base_proto_entry + NOP pad (src/cd_base_proto.s, Agent A).
+  slot $02: the $E006 table entry is redirected from the linked DEV CD_BASE
+    wrapper (api_slot_02) to the BOOT-region cd_base_proto_entry
+    (src/cd_base_proto.s, Agent A).
   slot $33: the $E099 table entry is redirected from the linked nonreturning $33
     fallback stub to the BOOT-region experimental_slot_33 body
     (the NEED_CR33 head of src/ex_cr_family.s, linked by this builder).
@@ -59,8 +60,9 @@ REQUIRED = ("experimental_bios_reset", "experimental_bios_init", "experimental_b
              "cd_base_proto_entry", "experimental_slot_33", "cd_read_link_entry",
              CR_TAIL_ENTRY, CR_REJECT_ENTRY)
 # Experimental slot-$02 wiring (Agent A, this image only; normal ROM untouched).
-# api_slot_02 fallback (5 bytes: LDX #$02; JMP api_unimplemented) is replaced by
-# JMP cd_base_proto_entry + NOP pad. NOT a genuine ABI, NOT compatible,
+# The $E006 table entry (file offset 3*$02) is redirected from the linked DEV
+# CD_BASE wrapper (api_slot_02) to the BOOT-region cd_base_proto_entry, the same
+# table-redirect shape as slot $33. NOT a genuine ABI, NOT compatible,
 # release_eligible=False.
 _PROTO_PATCH_LABELS = ("api_slot_02", "api_unimplemented", "cd_base_proto_entry")
 # Experimental slot-$33 wiring (Agent B, Issue #61; this image only; normal ROM
@@ -237,28 +239,6 @@ def _experimental_boot_units(selected):
         # CR-family $33 head + shared reject/tail (Issue #843 single source).
         (CR_FAMILY_SOURCE, ["-D", "NEED_CR33"]),
     ]
-
-
-def _patch_slot02_to_proto(bank: bytes, slot02_addr: int, unimpl_addr: int, proto_addr: int) -> bytes:
-    """Return bank with api_slot_02 fallback replaced by JMP proto+NOPs. Fail-closed."""
-    for name, addr in (("api_slot_02", slot02_addr), ("api_unimplemented", unimpl_addr),
-                        ("cd_base_proto_entry", proto_addr)):
-        if type(addr) is not int or not 0xE000 <= addr <= 0xFFFF:
-            raise ValueError(f"{name} address {addr!r} outside BIOS window $E000-$FFFF")
-    if not 0xE100 <= slot02_addr <= 0xFFF6 - 3:
-        raise ValueError(f"api_slot_02 at ${slot02_addr:04X} outside FALLBACK/code area")
-    if not 0xE100 <= proto_addr <= 0xFFF6:
-        raise ValueError(f"cd_base_proto_entry at ${proto_addr:04X} outside bank0 body")
-    off = slot02_addr - 0xE000
-    if off + 3 > len(bank):
-        raise ValueError("api_slot_02 offset outside bank")
-    before = bytes((0xA2, 0x02, 0x4C, unimpl_addr & 0xFF, (unimpl_addr >> 8) & 0xFF))
-    if bytes(bank[off:off + 3]) != before:
-        raise ValueError(f"pre-patch bytes at ${slot02_addr:04X} are not the slot-02 fallback sequence")
-    after = bytes((0x4C, proto_addr & 0xFF, (proto_addr >> 8) & 0xFF, 0xEA, 0xEA))
-    patched = bytearray(bank)
-    patched[off:off + 3] = after
-    return bytes(patched)
 
 
 def _redirect_slot33_to_body(bank: bytes, slot33_stub: int, slot33_body: int) -> bytes:
@@ -1338,7 +1318,7 @@ def build_experimental_bios_boot(original_path: Path, output: Path, mode="debug"
     if bytes(data[_SLOT02_TABLE:_SLOT02_TABLE + 3]) != \
             bytes((0x4C, patch_addrs["cd_base_proto_entry"] & 0xFF,
                    (patch_addrs["cd_base_proto_entry"] >> 8) & 0xFF)):
-        raise ValueError("slot-$02 window is not the expected JMP proto+NOP pad")
+        raise ValueError("slot-$02 table entry is not the expected JMP proto")
     if bytes(data[_SLOT33_TABLE:_SLOT33_TABLE + 3]) != \
             bytes((0x4C, slot33_body & 0xFF, (slot33_body >> 8) & 0xFF)):
         raise ValueError("slot-$33 window is not the expected JMP body")
@@ -1416,8 +1396,8 @@ def build_experimental_bios_boot(original_path: Path, output: Path, mode="debug"
                             "slot": "$02", "entry": "$E006",
                             "proto_entry": f"${patch_addrs['cd_base_proto_entry']:04X}",
                             "patch": {"target": "api_slot_02", "length_bytes": 3,
-                                      "before": "ldx #$02; jmp api_unimplemented",
-                                      "after": f"jmp ${patch_addrs['cd_base_proto_entry']:04X} + NOP pad"},
+                                      "before": f"jmp ${patch_addrs['api_slot_02']:04X} (linked DEV wrapper)",
+                                      "after": f"jmp ${patch_addrs['cd_base_proto_entry']:04X}"},
                             "assumption": ("EXPERIMENTAL processing: LBA/index/state/MPR/RAM handling "
                                            "per src/cd_base_proto.s; NOT genuine System Card CD_BASE, "
                                            "NOT an ABI claim, NOT compatibility evidence."),

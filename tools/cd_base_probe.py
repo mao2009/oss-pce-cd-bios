@@ -186,6 +186,9 @@ def judge(record) -> dict:
 
 def record_from_api_rows(rows, handler: int, index01: int = INDEX01_LBA) -> dict:
     """Build a judge record from geargrafx_api_probe rows of a jump to $E006 (slot $02)."""
+    if not any(row["pc"] == handler for row in rows):
+        # No row ever sits at the entry: not evidence of either a trap or a return.
+        raise ValueError("slot $02 rows do not show the entry")
     stuck = len(rows) >= 2 and all(row["pc"] == handler and row["x"] == 2 for row in rows[1:])
     index01 = _int(index01, "fixture_index01_lba")
     if stuck:

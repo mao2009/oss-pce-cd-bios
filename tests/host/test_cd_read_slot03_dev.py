@@ -240,7 +240,8 @@ class PlacementConsistencyTests(unittest.TestCase):
         self.assertEqual(self.bank2["sources"],
                          {"code": "src/bank2/code_cd_read.s",
                           "data": "src/bank2/data_cd_read.s"})
-        self.assertEqual(self.bank2["entries"], ["cd_read_engine"])
+        # Re-pinned for the linked $02 CD_BASE override + G5 table redirect: bank2 also carries the $02 CBASE body.
+        self.assertEqual(self.bank2["entries"], ["cd_read_engine", "cd_base_entry"])
         self.assertTrue((ROOT / self.bank2["sources"]["code"]).is_file())
         self.assertTrue((ROOT / self.bank2["sources"]["data"]).is_file())
 

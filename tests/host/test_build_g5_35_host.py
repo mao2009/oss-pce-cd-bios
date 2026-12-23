@@ -67,7 +67,9 @@ B1_BODY = bytes((0x08, 0x48, 0xDA, 0x5A, 0x7A, 0xFA, 0x68, 0x28, 0x60))
 # OVERRIDES/FALLBACK layout; $35 FALLBACK stub moved $E1E6->$E1EB (+5). The 16
 # overlapping SHAs below were refreshed in 2293d0ec; this vector is refreshed to
 # the actual deterministic all-stub multibank-dev value.
-PAIR1_STUB35_VECTOR = (0x4C, 0xCD, 0xE1)  # $03 CD_READ (G5 redirect) removes its 5-byte FALLBACK stub: $35 stub $E1D2 -> $E1CD
+PAIR1_STUB35_VECTOR = (0x4C, 0xC8, 0xE1)  # $03 CD_READ (G5 redirect) removes its 5-byte FALLBACK stub: $35 stub $E1D2 -> $E1CD
+# Re-pinned for the linked $02 CD_BASE override + G5 table redirect: the $02
+# FALLBACK stub (5 B) is gone too, $35 stub $E1CD -> $E1C8 (4C C8 E1).
 # $32 EX_DSPON re-pin (Issue #60): +35B slot_32 body (shared publish tail with
 # slot_2E); FALLBACK 59->58 stubs so api_unimplemented $E229->$E226 and all
 # later stubs/overrides shift -5/-3; OVERRIDES end $E7FE, $E800 floor intact.
@@ -442,11 +444,12 @@ class BuildSprdma35HostTests(unittest.TestCase):
         w25 = beb.unified_api_windows_25(0xE10A)
         w4a25 = beb.unified_api_windows_4a_25(0xE10A)
         wall = beb.unified_api_windows_4a_25_24_36_35(0xE10A)
-        self.assertEqual(len(base), 5 + 3 + 3)
-        self.assertEqual(len(w35), 5 + 3 + 3 + 3)
+        # Re-pinned for the linked $02 CD_BASE override + G5 table redirect (3 B $02 window).
+        self.assertEqual(len(base), 3 + 3 + 3)
+        self.assertEqual(len(w35), 3 + 3 + 3 + 3)
         self.assertTrue(base < w35)
         self.assertEqual(w35 - base, set(range(3 * 0x35, 3 * 0x35 + 3)))
-        self.assertEqual(len(wall), 5 + 3 + 3 + 3 + 3 + 3 + 3 + 3)
+        self.assertEqual(len(wall), 3 + 3 + 3 + 3 + 3 + 3 + 3 + 3)
         self.assertTrue(w4a25 < wall)
         self.assertTrue(w35 < wall)
         # Max 5-opt minus 4a_25 leaves $24/$36/$35 windows (3x3 bytes).
@@ -520,24 +523,29 @@ class BuildSprdma35HostTests(unittest.TestCase):
                             self.assertNotIn(entry, syms)
                             self.assertEqual(data[at:at + 3], normal_excluded[at:at + 3])
                             self.assertNotIn(src, man["experimental_sources"])
-                    # API-area discipline: the $02 fallback sequence becomes
-                    # JMP proto+NOPs; $33/$03 tables become JMP to the linked
-                    # bodies; selected tables become JMP to their bodies;
-                    # unselected tables stay byte-identical to normal.
+                    # API-area discipline: the $02 table entry is redirected to
+                    # the proto (re-pinned for the linked $02 CD_BASE override
+                    # + G5 table redirect: the linked wrapper body itself
+                    # stays byte-identical to normal); $33/$03 tables become
+                    # JMP to the linked bodies; selected tables become JMP to
+                    # their bodies; unselected tables stay byte-identical to
+                    # normal.
                     # Shared-opcode fact: every table entry is JMP (0x4C)
                     # before and after, so byte-level diffs never contain a
                     # table base offset itself. Windows are therefore pinned
                     # as exact entry values, with the byte diff pinned as
                     # subset plus per-entry target-byte presence.
                     slot02 = syms["api_slot_02"]
-                    self.assertEqual(bytes(data[slot02 - 0xE000:slot02 - 0xE000 + 5]),
-                                     bytes((0x4C, syms["cd_base_2base_entry"] & 0xFF,
-                                            (syms["cd_base_2base_entry"] >> 8) & 0xFF, 0xEA, 0xEA)))
+                    self.assertEqual(tuple(data[3 * 0x02:3 * 0x02 + 3]),
+                                     (0x4C, syms["cd_base_2base_entry"] & 0xFF,
+                                      (syms["cd_base_2base_entry"] >> 8) & 0xFF))
+                    self.assertEqual(data[slot02 - 0xE000:slot02 - 0xE000 + 5],
+                                     normal_excluded[slot02 - 0xE000:slot02 - 0xE000 + 5])
                     for slot, link in ((0x33, "experimental_slot_33"),
                                        (0x03, "cd_read_commercial_entry")):
                         self.assertEqual(tuple(data[3 * slot:3 * slot + 3]),
                                          (0x4C, syms[link] & 0xFF, (syms[link] >> 8) & 0xFF))
-                    windows = {slot02 - 0xE000 + i for i in range(5)}
+                    windows = set(range(3 * 0x02, 3 * 0x02 + 3))
                     windows |= set(range(3 * 0x33, 3 * 0x33 + 3))
                     windows |= set(range(3 * 0x03, 3 * 0x03 + 3))
                     for (slot, _, _, _, _, _), val in zip(slots, combo):
@@ -551,14 +559,14 @@ class BuildSprdma35HostTests(unittest.TestCase):
                     _logo_at = normal_excluded[:0x1000].find(_wrapper)
                     self.assertGreaterEqual(_logo_at, 0)
                     windows |= set(range(_logo_at, _logo_at + len(_wrapper)))
-                    self.assertEqual(len(windows), 11 + 3 * sum(v == "experimental" for v in combo) + len(_wrapper))
+                    self.assertEqual(len(windows), 9 + 3 * sum(v == "experimental" for v in combo) + len(_wrapper))
                     diff = {i for i in range(0x1000) if data[i] != normal_excluded[i]}
                     self.assertLessEqual(diff, windows)
                     # Issue #835 item 4: per selected redirect window,
                     # at least one operand byte changed (a legal redirect
                     # may share one address byte). Exact 3-byte targets,
                     # routing, and window subset/size stay pinned above.
-                    pending_windows = [(slot02 - 0xE000, 5, False)]
+                    pending_windows = [(3 * 0x02, 3, True)]
                     pending_windows += [(3 * s, 3, True)
                                         for s in (0x33, 0x03)]
                     for (slot, _, _, _, _, _), val in zip(slots, combo):

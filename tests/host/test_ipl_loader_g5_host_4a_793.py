@@ -76,8 +76,10 @@ class G5FourASimHostTests(unittest.TestCase):
         # ($3F/$41/$44/$45/$4F), the $50 WRAM DEV body on bank0 and the bank7
         # logo code_data unit. This vector is a candidate pending Owner
         # approval, like the G5 ROM pins.
+        # Re-pinned for the linked $02 CD_BASE override + G5 table redirect:
+        # the $02 FALLBACK stub (5 B) is gone, api_unimplemented $E222 -> $E21D.
         self.assertEqual(info["table_entry"], "$E0DE")
-        self.assertEqual(info["before"], "a24a4c22e2")
+        self.assertEqual(info["before"], "a24a4c1de2")
         self.assertEqual(info["after"], "60eaeaeaea")
         self.assertEqual(info["classification"][:9], "SIMULATED")
         self.assertFalse(info["dev_callable"])

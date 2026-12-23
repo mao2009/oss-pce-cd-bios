@@ -1,9 +1,11 @@
-"""Host guard for slot $02 (CD_BASE) in the normal DEV image (Round 44).
+"""Host guard for slot $02 (CD_BASE) in the normal DEV image (Round 48 lane B).
 
-No callee is run and no ROM is built. The guard pins the current prepared
-state: $02 has no override, its API-table entry is the non-returning
-diagnostic fallback, the reference-JSR gate stays BLOCKED and no ABI field is
-promoted. It reads the same sources the build and the gate read.
+No callee is run and no ROM is built. The guard pins the current linked state
+(re-pinned for the linked $02 CD_BASE override + G5 table redirect; the old
+absence assertions recorded the pre-link state): $02 is a linked DEV wrapper
+(ABI UNVERIFIED / PROJECT_SPEC_ONLY, not DEV_CALLABLE), the reference-JSR gate
+stays BLOCKED and no ABI field is promoted. It reads the same sources the
+build and the gate read.
 """
 import json
 import sys
@@ -36,15 +38,23 @@ class Slot02DevImageGuard(unittest.TestCase):
         self.overrides = build_rom.overrides()
         self.table = build_rom.render_table(build_rom.load_slots(), set(self.overrides))
 
-    def test_no_override_file(self):
-        self.assertNotIn(SLOT, self.overrides)
-        self.assertFalse((ROOT / "src" / "overrides" / "slot_02.s").exists())
+    def test_override_is_the_linked_dev_wrapper_only(self):
+        self.assertIn(SLOT, self.overrides)
+        self.assertTrue((ROOT / "src" / "overrides" / "slot_02.s").exists())
+        ledger = json.loads((ROOT / "spec" / "dev_implementations.json").read_text(encoding="utf-8"))
+        self.assertIs(False, ledger["release_eligible"])
+        entry = next(s for s in ledger["slots"] if s["id"] == SLOT)
+        self.assertEqual(entry["implementation"]["source"], "src/overrides/slot_02.s")
+        # Linked DEV body, but no approval and no reference-ABI claim.
+        self.assertEqual(entry["state"], "NOT_READY")
+        self.assertEqual(entry["approval"], {"approved_by": None, "review_ref": None})
+        self.assertEqual(entry["abi_contract"]["status"], "PROJECT_SPEC_ONLY")
 
-    def test_table_entry_is_the_nonreturning_fallback(self):
-        self.assertIn(
-            ".export api_slot_02\napi_slot_02:\n    ldx #$02\n    jmp api_unimplemented",
-            self.table,
-        )
+    def test_table_entry_targets_the_linked_wrapper(self):
+        # The table dispatches to the override; the non-returning fallback no
+        # longer carries a $02 stub.
+        self.assertIn("    jmp api_slot_02\n", self.table)
+        self.assertNotIn("api_slot_02:\n    ldx #$02", self.table)
 
     def test_fallback_loop_has_no_return(self):
         tail = self.table.split("api_unimplemented:", 1)[1]

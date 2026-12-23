@@ -58,6 +58,8 @@
       "src/math/ma_mul8s.s",
       "src/math/ma_mul8u.s",
       "src/overrides/slot_01.s",
+      "src/overrides/slot_02.s",
+      "src/overrides/slot_03.s",
       "src/overrides/slot_1E.s",
       "src/overrides/slot_21.s",
       "src/overrides/slot_22.s",
@@ -87,11 +89,10 @@
       "src/overrides/slot_46.s",
       "src/overrides/slot_47.s",
       "src/overrides/slot_4F.s",
-      "src/trampoline/multibank_dispatcher_41.s",
-      "src/trampoline/multibank_dispatcher_4F.s",
       "src/overrides/slot_50.s",
-      "src/overrides/slot_03.s",
-      "src/reset_entry.s"
+      "src/reset_entry.s",
+      "src/trampoline/multibank_dispatcher_41.s",
+      "src/trampoline/multibank_dispatcher_4F.s"
     ],
     "fixture": [
       "src/ad_trans_dma_probe.s",
@@ -886,6 +887,22 @@
           "src/boot_cd_continue.s"
         ]
       }
+    },
+    "src/overrides/slot_02.s": {
+      "role": "api",
+      "tam": [
+        {
+          "mask": "0x40",
+          "value": "0x02",
+          "purpose": "MPR6 = bank2, the CD_BASE body in the CD_READ code+data unit ($C000-$DFFF window); IRQ masked by SEI"
+        },
+        {
+          "mask": "0x40",
+          "value": "restore",
+          "reason": "caller MPR6 saved by TMA #$40 into X and restored on the shared return path (normal and bank-absent)"
+        }
+      ],
+      "transfers": []
     }
   }
 }

@@ -34,12 +34,15 @@ STUB03_ADDR = 0xE238
 LINK_ADDR = 0xF1A0
 
 
-def _bank(slot02=SLOT02_ADDR, unimpl=UNIMPL_ADDR,
+def _bank(slot02=SLOT02_ADDR, unimpl=UNIMPL_ADDR, proto=PROTO_ADDR,
           stub33=STUB33_ADDR, body33=BODY33_ADDR,
           stub03=STUB03_ADDR, link=LINK_ADDR):
     bank = bytearray(b"\xFF" * 8192)
     off = slot02 - 0xE000
     bank[off:off + 5] = bytes((0xA2, 0x02, 0x4C, unimpl & 0xFF, (unimpl >> 8) & 0xFF))
+    # Table $E006 -> api_slot_02 (the linked DEV CD_BASE wrapper).
+    bank[U._SLOT02_TABLE:U._SLOT02_TABLE + 3] = bytes((0x4C, slot02 & 0xFF, slot02 >> 8))
+    bank[proto - 0xE000:proto - 0xE000 + 2] = bytes((0x08, 0x48))
     bank[U._SLOT33_TABLE:U._SLOT33_TABLE + 3] = bytes((0x4C, stub33 & 0xFF, stub33 >> 8))
     bank[body33 - 0xE000:body33 - 0xE000 + 2] = bytes((0x08, 0x48))
     bank[U._SLOT03_TABLE:U._SLOT03_TABLE + 3] = bytes((0x4C, stub03 & 0xFF, stub03 >> 8))
@@ -152,19 +155,21 @@ class Slot03RedirectTests(unittest.TestCase):
 class TripleWindowsTests(unittest.TestCase):
     def test_windows_cover_all_three(self):
         windows = U.unified_api_windows(SLOT02_ADDR)
-        self.assertEqual(len(windows), 5 + 3 + 3)
+        # Re-pinned for the linked $02 CD_BASE override + G5 table redirect.
+        self.assertEqual(len(windows), 3 + 3 + 3)
+        self.assertTrue(set(range(U._SLOT02_TABLE, U._SLOT02_TABLE + 3)) <= windows)
         self.assertTrue(set(range(U._SLOT03_TABLE, U._SLOT03_TABLE + 3)) <= windows)
         self.assertTrue(set(range(U._SLOT33_TABLE, U._SLOT33_TABLE + 3)) <= windows)
 
     def test_full_ordered_union(self):
         original = _bank()
-        patched = U._patch_slot02_to_proto(original, SLOT02_ADDR, UNIMPL_ADDR, PROTO_ADDR)
+        patched = U._redirect_slot02_to_proto(original, SLOT02_ADDR, PROTO_ADDR)
         patched = U._redirect_slot33_to_body(patched, STUB33_ADDR, BODY33_ADDR)
         patched = U._redirect_slot03_to_link(patched, STUB03_ADDR, LINK_ADDR)
         allowed = U.unified_api_windows(SLOT02_ADDR)
         api_diff = [i for i in range(0x1000) if patched[i] != original[i]]
         self.assertTrue(set(api_diff) <= allowed)
-        for window in (set(range(SLOT02_ADDR - 0xE000, SLOT02_ADDR - 0xE000 + 5)),
+        for window in (set(range(U._SLOT02_TABLE, U._SLOT02_TABLE + 3)),
                        set(range(U._SLOT33_TABLE, U._SLOT33_TABLE + 3)),
                        set(range(U._SLOT03_TABLE, U._SLOT03_TABLE + 3))):
             self.assertTrue(set(api_diff) & window)

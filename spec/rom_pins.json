@@ -13,14 +13,14 @@
         "variant": "main",
         "defines": []
       },
-      "sha256": "8059f52133865d8abbdb17547568ee18606460311a9e219b2bcecfe6714d3f10",
+      "sha256": "dc3c13ce2e324a81495731ca7d656193081cd584af63eb67d5879637af42a587",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "python3 tools/build_rom.py --mode debug; build_ipl_loader_bios(original, out, sel=0x0109, mode='debug', variant='main', defines=())",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "Owner Round 44 integration ruling"
+        "reference": "Round 48 lane B continuation task (branch round48/02-link): re-pinned for the linked $02 CD_BASE override + G5 table redirect; Owner ratification of these values required before merge"
       }
     },
     {
@@ -48,14 +48,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "326cb89c323906cbfcc4005f14e99ca4292b75c4ae972b39d177342da1d25ad9",
+      "sha256": "e3d4a514c1c76eabd74392389b7a94d56fff37587f0e2825cd7fdac4bc5f5736",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+        "reference": "Round 48 lane B continuation task (branch round48/02-link): re-pinned for the linked $02 CD_BASE override + G5 table redirect; Owner ratification of these values required before merge"
       }
     },
     {
@@ -83,14 +83,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "5091bda36f58606053fe5ed4166fbc1da5d93c76a1797addf73fd036f5dc43ba",
+      "sha256": "ac7df4f42a7881f400d59c5897cff532b4e0329b94fad70ce83aaff33dde123b",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+        "reference": "Round 48 lane B continuation task (branch round48/02-link): re-pinned for the linked $02 CD_BASE override + G5 table redirect; Owner ratification of these values required before merge"
       }
     },
     {
@@ -118,14 +118,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "766b9f2058c3a22e1c9aabd02b5373f1c710e1aae5cd593474240679a0c9bc1e",
+      "sha256": "85bfc7ed3eec19f28a7a3568de16392d7f9a49bda1cb5e44eb96b8292eead0e6",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+        "reference": "Round 48 lane B continuation task (branch round48/02-link): re-pinned for the linked $02 CD_BASE override + G5 table redirect; Owner ratification of these values required before merge"
       }
     },
     {
@@ -153,14 +153,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "72e7304ed5cb2db46c75a9f2700877b079fc3dfb04693242fc12a69ecf0dd119",
+      "sha256": "f95522c76d30026aafa04b05b82454024cca47cb3323a11fd21ff67060ef19be",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+        "reference": "Round 48 lane B continuation task (branch round48/02-link): re-pinned for the linked $02 CD_BASE override + G5 table redirect; Owner ratification of these values required before merge"
       }
     },
     {
@@ -188,14 +188,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "9734ae41abb88fdb7a197d5d2d8688e550e6923afd69497172512fb1ec9f4ef0",
+      "sha256": "2f4ffb2f81fe19af38e268530ff3737e5fc9734360ed60a45179fe68eb2d7feb",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+        "reference": "Round 48 lane B continuation task (branch round48/02-link): re-pinned for the linked $02 CD_BASE override + G5 table redirect; Owner ratification of these values required before merge"
       }
     },
     {
@@ -223,14 +223,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "4844c98205bab51733babab142902c95b339df903ed4e28c048aa74987a025c5",
+      "sha256": "6bbe5fb1478dc2fb98f687c0b3fe923aceda117516cabda603c0c025ee932947",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+        "reference": "Round 48 lane B continuation task (branch round48/02-link): re-pinned for the linked $02 CD_BASE override + G5 table redirect; Owner ratification of these values required before merge"
       }
     },
     {
@@ -258,14 +258,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "3c3018670bb473632895560e3283408f173d190a8f802c81aaa2ed5d6614c144",
+      "sha256": "6bb07338eeae03f886a14411f2e3cd2e6bbf36b2e93067fd40d957f35f63cf88",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+        "reference": "Round 48 lane B continuation task (branch round48/02-link): re-pinned for the linked $02 CD_BASE override + G5 table redirect; Owner ratification of these values required before merge"
       }
     },
     {
@@ -293,14 +293,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "caad89d70ba2f40716c412957a189c72d8baf609d502079f8ebfddd8d77c7931",
+      "sha256": "91ca46d9a29a7aaff63c5b51ef7cf42eae30aaf91c0bb2dbecae0eb2f4a7170d",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+        "reference": "Round 48 lane B continuation task (branch round48/02-link): re-pinned for the linked $02 CD_BASE override + G5 table redirect; Owner ratification of these values required before merge"
       }
     },
     {
@@ -328,14 +328,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "f2ef5b70c3ee2dd1b54f0f483798ba8e7e64bdae27045fd4def35410ea0f150c",
+      "sha256": "42a3891fcca27c11adc8dcf004a02c204bda1f60eb67c8ff4281bd9bfc9228d6",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+        "reference": "Round 48 lane B continuation task (branch round48/02-link): re-pinned for the linked $02 CD_BASE override + G5 table redirect; Owner ratification of these values required before merge"
       }
     },
     {
@@ -363,14 +363,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "f1fb4227be3e422dbd8bf53e9d30bf3b7a6326f28c1b2aafd7444b699f2507c8",
+      "sha256": "f91fcd33161df62b91130be4ac7038001a6df0f660eb2a48b3f0440a06a9084c",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+        "reference": "Round 48 lane B continuation task (branch round48/02-link): re-pinned for the linked $02 CD_BASE override + G5 table redirect; Owner ratification of these values required before merge"
       }
     },
     {
@@ -398,14 +398,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "978bbf6847d801bcdf59aab9889608402e01517110fde31b2c09b2e37c9d2734",
+      "sha256": "f2836f4dd0d0e7b0a185f1479ebef929616c51ddc7271c377a5f52f49f6089fd",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+        "reference": "Round 48 lane B continuation task (branch round48/02-link): re-pinned for the linked $02 CD_BASE override + G5 table redirect; Owner ratification of these values required before merge"
       }
     },
     {
@@ -433,14 +433,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "d10b12141ba2097f5683e33ee29ee30e8b293788c7941b408f0f82a9850d66c9",
+      "sha256": "ff289e9792d28f9ed0e627ce6c413d5f57c928bd5259401a05d6b9b8aa6f0aed",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+        "reference": "Round 48 lane B continuation task (branch round48/02-link): re-pinned for the linked $02 CD_BASE override + G5 table redirect; Owner ratification of these values required before merge"
       }
     },
     {
@@ -468,14 +468,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "ca870e828d6b55d4f6d049f9898a54067e84d7ebd2125ec7557e080611dcae2b",
+      "sha256": "0d776328ee82189fbbcd6fa4194c6ae96f66243a52b75896bdfa57dc3af9cb51",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+        "reference": "Round 48 lane B continuation task (branch round48/02-link): re-pinned for the linked $02 CD_BASE override + G5 table redirect; Owner ratification of these values required before merge"
       }
     },
     {
@@ -503,14 +503,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "75a9de0966c4021687a2cbdef4d47df8678779d34817712549d96d58a2f7b2e4",
+      "sha256": "66c72d31a1d689e4278b4ebdd29cfa41bbbcf3430a8b46b34e973d07b80a9685",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+        "reference": "Round 48 lane B continuation task (branch round48/02-link): re-pinned for the linked $02 CD_BASE override + G5 table redirect; Owner ratification of these values required before merge"
       }
     },
     {
@@ -538,14 +538,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "cf6a2f823297f1c3035bfea97091ea45a1c4518e1fef459d727835ed7ee136be",
+      "sha256": "db5cee99723812e9043ba4007f7a4a7e7965ed59bb423c65ecc8b1f30ffdc49f",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+        "reference": "Round 48 lane B continuation task (branch round48/02-link): re-pinned for the linked $02 CD_BASE override + G5 table redirect; Owner ratification of these values required before merge"
       }
     },
     {
@@ -573,14 +573,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "1a953e9c9edb064f81ace0987d4d573537d5fcea5923628016ae6565ffa2501f",
+      "sha256": "76ae7236d1ccffbe32addced508cb3cfa18d5eb6890376dfb92b3e1eba511f62",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+        "reference": "Round 48 lane B continuation task (branch round48/02-link): re-pinned for the linked $02 CD_BASE override + G5 table redirect; Owner ratification of these values required before merge"
       }
     },
     {
@@ -608,14 +608,14 @@
           "$2B": "experimental"
         }
       },
-      "sha256": "95f74fc5b81555e3db9dee7ae97ff41bc23a32760cfbac7acd3bd32d5b941bec",
+      "sha256": "116112be13972104c7a6967e0d1b4db34551a169fc2f92ff487baa587c8bb50a",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, private_input=False, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=experimental, cd_2C=experimental, cd_2B=experimental)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+        "reference": "Round 48 lane B continuation task (branch round48/02-link): re-pinned for the linked $02 CD_BASE override + G5 table redirect; Owner ratification of these values required before merge"
       }
     }
   ]

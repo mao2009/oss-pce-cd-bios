@@ -9,10 +9,14 @@
 ; signature check ($5A at $D000) distinguishes the two. When bank2 is absent
 ; the wrapper returns error 9 instead of executing padding.
 ;
-; Required behavior shape (32 B measured):
+; Required behavior shape (36 B measured):
 ;   php; phx; tma #$40; tax; sei; lda #2; tam #$40; lda $D000; cmp #$5A;
 ;   bne @absent; jsr $C800; @restore: pha; txa; tam #$40; pla; plx; plp;
-;   rts; @absent: lda #9; bra @restore
+;   cmp #$01; ora #$00; rts; @absent: lda #9; bra @restore
+;
+; PLP restores the caller's P, so the body's flags are rebuilt afterwards from
+; A: CMP #$01 sets C=1 iff A>=1, ORA #$00 sets N/Z from A. The caller reads the
+; same C/N/Z contract the body produced.
 ;
 ; The original MPR6 is held in X across the call (PHX/PLX preserve the caller's
 ; X); no RAM scratch and no stack-page assumption is used. The body contract
@@ -46,6 +50,8 @@ api_slot_02:
     pla
     plx
     plp
+    cmp #$01
+    ora #$00
     rts
 @absent:
     lda #ERR_BANK_ABSENT

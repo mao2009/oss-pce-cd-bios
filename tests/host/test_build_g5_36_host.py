@@ -324,11 +324,12 @@ class BuildSatclr36HostTests(unittest.TestCase):
         w25 = beb.unified_api_windows_25(0xE10A)
         w4a25 = beb.unified_api_windows_4a_25(0xE10A)
         wall = beb.unified_api_windows_4a_25_36(0xE10A)
-        self.assertEqual(len(base), 5 + 3 + 3)
-        self.assertEqual(len(w36), 5 + 3 + 3 + 3)
+        # Re-pinned for the linked $02 CD_BASE override + G5 table redirect (3 B $02 window).
+        self.assertEqual(len(base), 3 + 3 + 3)
+        self.assertEqual(len(w36), 3 + 3 + 3 + 3)
         self.assertTrue(base < w36)
         self.assertEqual(w36 - base, set(range(3 * 0x36, 3 * 0x36 + 3)))
-        self.assertEqual(len(wall), 5 + 3 + 3 + 3 + 3 + 3)
+        self.assertEqual(len(wall), 3 + 3 + 3 + 3 + 3 + 3)
         self.assertTrue(w4a25 < wall)
         self.assertTrue(w36 < wall)
         self.assertEqual(wall - w4a25, set(range(3 * 0x36, 3 * 0x36 + 3)))
@@ -397,24 +398,29 @@ class BuildSatclr36HostTests(unittest.TestCase):
                             self.assertNotIn(entry, syms)
                             self.assertEqual(data[at:at + 3], normal_excluded[at:at + 3])
                             self.assertNotIn(src, man["experimental_sources"])
-                    # API-area discipline: the $02 fallback sequence becomes
-                    # JMP proto+NOPs; $33/$03 tables become JMP to the linked
-                    # bodies; selected tables become JMP to their bodies;
-                    # unselected tables stay byte-identical to normal.
+                    # API-area discipline: the $02 table entry is redirected to
+                    # the proto (re-pinned for the linked $02 CD_BASE override
+                    # + G5 table redirect: the linked wrapper body itself
+                    # stays byte-identical to normal); $33/$03 tables become
+                    # JMP to the linked bodies; selected tables become JMP to
+                    # their bodies; unselected tables stay byte-identical to
+                    # normal.
                     # Shared-opcode fact: every table entry is JMP (0x4C)
                     # before and after, so byte-level diffs never contain a
                     # table base offset itself. Windows are therefore pinned
                     # as exact entry values, with the byte diff pinned as
                     # subset plus per-entry target-byte presence.
                     slot02 = syms["api_slot_02"]
-                    self.assertEqual(bytes(data[slot02 - 0xE000:slot02 - 0xE000 + 5]),
-                                     bytes((0x4C, syms["cd_base_2base_entry"] & 0xFF,
-                                            (syms["cd_base_2base_entry"] >> 8) & 0xFF, 0xEA, 0xEA)))
+                    self.assertEqual(tuple(data[3 * 0x02:3 * 0x02 + 3]),
+                                     (0x4C, syms["cd_base_2base_entry"] & 0xFF,
+                                      (syms["cd_base_2base_entry"] >> 8) & 0xFF))
+                    self.assertEqual(data[slot02 - 0xE000:slot02 - 0xE000 + 5],
+                                     normal_excluded[slot02 - 0xE000:slot02 - 0xE000 + 5])
                     for slot, link in ((0x33, "experimental_slot_33"),
                                        (0x03, "cd_read_commercial_entry")):
                         self.assertEqual(tuple(data[3 * slot:3 * slot + 3]),
                                          (0x4C, syms[link] & 0xFF, (syms[link] >> 8) & 0xFF))
-                    windows = {slot02 - 0xE000 + i for i in range(5)}
+                    windows = set(range(3 * 0x02, 3 * 0x02 + 3))
                     windows |= set(range(3 * 0x33, 3 * 0x33 + 3))
                     windows |= set(range(3 * 0x03, 3 * 0x03 + 3))
                     for (slot, _, _, _, _, _), val in zip(slots, combo):
@@ -438,17 +444,14 @@ class BuildSatclr36HostTests(unittest.TestCase):
                         data[_logo_at:_logo_at + len(_wrapper)],
                         b"\xff" * len(_wrapper))
                     windows |= set(range(_logo_at, _logo_at + len(_wrapper)))
-                    self.assertEqual(len(windows), 11 + 3 * sum(v == "experimental" for v in combo) + len(_wrapper))
+                    self.assertEqual(len(windows), 9 + 3 * sum(v == "experimental" for v in combo) + len(_wrapper))
                     diff = {i for i in range(0x1000) if data[i] != normal_excluded[i]}
                     self.assertLessEqual(diff, windows)
-                    # $02 fallback sequence: all 5 bytes must change (kept).
-                    must_change = [slot02 - 0xE000 + i for i in range(5)]
-                    for at in must_change:
-                        self.assertIn(at, diff)
-                    # Per-redirect entries: at least one operand byte (a
-                    # legal redirect may share its low or high byte with
-                    # the stub target, so both-bytes-differ false-fails).
-                    for s in (0x33, 0x03):
+                    # Per-redirect entries (incl. the $02 table redirect):
+                    # at least one operand byte (a legal redirect may share
+                    # its low or high byte with the stub target, so
+                    # both-bytes-differ false-fails).
+                    for s in (0x02, 0x33, 0x03):
                         self.assertTrue(redirect_operand_changed(diff, s),
                                         f"redirect ${s:02X} changed no operand byte")
                     for (slot, _, _, _, _, _), val in zip(slots, combo):

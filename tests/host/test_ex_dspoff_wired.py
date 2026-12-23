@@ -82,8 +82,9 @@ class ExperimentalSlot33SourceTests(unittest.TestCase):
         self.assertEqual(entry["state"], "NOT_READY")
         self.assertIsNone(entry["approval"]["approved_by"])
         implemented = [s for s in data["slots"] if s.get("implementation")]
-        self.assertEqual(len(implemented), 32)
-        self.assertEqual(len(data["slots"]) - len(implemented), 49)
+        # Re-pinned for the linked $02 CD_BASE override + G5 table redirect (33/81 DEV).
+        self.assertEqual(len(implemented), 33)
+        self.assertEqual(len(data["slots"]) - len(implemented), 48)
 
     def test_api_slot_mapping_is_unchanged(self):
         slots = json.loads((ROOT / "spec" / "api_slots.json").read_text(encoding="utf-8"))["slots"]
@@ -164,8 +165,10 @@ class ExperimentalSlot33BuildTests(unittest.TestCase):
 
     def test_experimental_table_redirects_only_documented_windows(self):
         # TRIPLE adaptation (G5 triple-link, issue #787): the triple image wires
-        # slot $33 (this test's redirect), slot $02 (Agent-A 5-byte JMP-proto
-        # patch) and slot $03 (Agent-B link V1 $E009 table redirect). The
+        # slot $33 (this test's redirect), slot $02 ($E006 table redirect to the
+        # proto; re-pinned for the linked $02 CD_BASE override + G5 table
+        # redirect, the linked wrapper body itself is untouched) and slot $03
+        # (Agent-B link V1 $E009 table redirect). The
         # fail-closed invariant is unchanged in spirit: the API-area diff vs
         # the normal DEV ROM is EXACTLY the three documented windows, nothing
         # else. Agent B's source and PR are untouched; only this branch's
@@ -181,8 +184,7 @@ class ExperimentalSlot33BuildTests(unittest.TestCase):
         self.assertTrue(0xF000 <= link < 0xFFF6, f"link ${link:04X} outside BOOT")
         masked = bytearray(self.exp[:0x1000])
         masked[TABLE_AT:TABLE_AT + 3] = self.normal[TABLE_AT:TABLE_AT + 3]
-        masked[slot02 - 0xE000:slot02 - 0xE000 + 5] = \
-            self.normal[slot02 - 0xE000:slot02 - 0xE000 + 5]
+        masked[3 * 0x02:3 * 0x02 + 3] = self.normal[3 * 0x02:3 * 0x02 + 3]
         masked[3 * 0x03:3 * 0x03 + 3] = self.normal[3 * 0x03:3 * 0x03 + 3]
         # Issue #1248: the experimental link excludes the LOGO_CALL wrapper,
         # so the normal DEV wrapper region ($E737, 19 B) is a fourth,
@@ -193,9 +195,11 @@ class ExperimentalSlot33BuildTests(unittest.TestCase):
         self.assertGreaterEqual(_at, 0)
         masked[_at:_at + len(_wrapper)] = self.normal[_at:_at + len(_wrapper)]
         self.assertEqual(bytes(masked), self.normal[:0x1000])
-        # The second window is the union's documented slot-$02 JMP+NOP pad.
-        self.assertEqual(bytes(self.exp[slot02 - 0xE000:slot02 - 0xE000 + 5]),
-                         bytes((0x4C, proto & 0xFF, (proto >> 8) & 0xFF, 0xEA, 0xEA)))
+        # The second window is the union's documented slot-$02 table redirect.
+        self.assertEqual(bytes(self.exp[3 * 0x02:3 * 0x02 + 3]),
+                         bytes((0x4C, proto & 0xFF, proto >> 8)))
+        self.assertEqual(self.exp[slot02 - 0xE000:slot02 - 0xE000 + 5],
+                         self.normal[slot02 - 0xE000:slot02 - 0xE000 + 5])
         # The third window is the triple's documented slot-$03 JMP-link redirect.
         self.assertEqual(bytes(self.exp[3 * 0x03:3 * 0x03 + 3]),
                          bytes((0x4C, link & 0xFF, (link >> 8) & 0xFF)))

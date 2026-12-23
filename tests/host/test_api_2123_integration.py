@@ -110,7 +110,8 @@ class RealSelectionTests(unittest.TestCase):
         self.assertIn(33, ids)
         self.assertIn(35, ids)
         self.assertIn(79, ids)
-        self.assertEqual(len(ids), 32)
+        # Re-pinned for the linked $02 CD_BASE override + G5 table redirect.
+        self.assertEqual(len(ids), 33)
         self.assertTrue(verify_both_present(ids))
         self.assertTrue(verify_no_regression_4f(ids))
 

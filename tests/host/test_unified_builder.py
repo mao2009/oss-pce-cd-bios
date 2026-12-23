@@ -7,7 +7,7 @@ coexists as REAL processing in one experimental image recipe:
 
 - combined REQUIRED labels (cd_base_proto_entry + experimental_slot_33),
 - BOTH link units,
-- ordered fail-closed patches (slot-$02 5-byte JMP first, then slot-$33
+- ordered fail-closed patches (slot-$02 $E006 table redirect first, then slot-$33
   3-byte $E099 table redirect),
 - API-area diff assertion allowing ONLY the two windows,
 - G5-native manifest provenance (branch/head/merged-heads/pins/labels/
@@ -44,6 +44,10 @@ def _bank(slot02=SLOT02_ADDR, unimpl=UNIMPL_ADDR, proto=PROTO_ADDR,
     bank = bytearray(b"\xFF" * 8192)
     off = slot02 - 0xE000
     bank[off:off + 5] = bytes((0xA2, 0x02, 0x4C, unimpl & 0xFF, (unimpl >> 8) & 0xFF))
+    # Table $E006 -> api_slot_02 (the linked DEV CD_BASE wrapper).
+    bank[U._SLOT02_TABLE:U._SLOT02_TABLE + 3] = bytes((0x4C, slot02 & 0xFF, slot02 >> 8))
+    proto_off = proto - 0xE000
+    bank[proto_off:proto_off + 2] = bytes((0x08, 0x48))  # PHP, PHA (proto prologue)
     bank[U._SLOT33_TABLE:U._SLOT33_TABLE + 3] = bytes((0x4C, stub33 & 0xFF, stub33 >> 8))
     body_off = body33 - 0xE000
     bank[body_off:body_off + 2] = bytes((0x08, 0x48))  # PHP, PHA
@@ -85,27 +89,40 @@ class UnionRequiredTests(unittest.TestCase):
         self.assertIn("src/ex_cr_family.s", source)
 
 
-class Slot02PatchTests(unittest.TestCase):
-    def test_patch_replaces_exactly_five_bytes(self):
+class Slot02RedirectTests(unittest.TestCase):
+    # Re-pinned for the linked $02 CD_BASE override + G5 table redirect: $02 is a
+    # linked DEV wrapper, so the table entry (not a 5-byte stub) is redirected.
+    def test_redirect_points_table_at_proto(self):
         bank = _bank()
-        patched = U._patch_slot02_to_proto(bank, SLOT02_ADDR, UNIMPL_ADDR, PROTO_ADDR)
-        off = SLOT02_ADDR - 0xE000
-        self.assertEqual(patched[off:off + 5], bytes((0x4C, 0x00, 0xF0, 0xEA, 0xEA)))
+        patched = U._redirect_slot02_to_proto(bank, SLOT02_ADDR, PROTO_ADDR)
+        self.assertEqual(bytes(patched[U._SLOT02_TABLE:U._SLOT02_TABLE + 3]),
+                         bytes((0x4C, PROTO_ADDR & 0xFF, PROTO_ADDR >> 8)))
         diffs = [i for i in range(len(bank)) if bank[i] != patched[i]]
-        self.assertEqual(diffs, list(range(off, off + 5)))
+        self.assertEqual(diffs, [U._SLOT02_TABLE + 1, U._SLOT02_TABLE + 2])
+        # The linked wrapper body itself is left untouched.
+        off = SLOT02_ADDR - 0xE000
+        self.assertEqual(patched[off:off + 5], bytes(bank[off:off + 5]))
 
-    def test_patch_refuses_wrong_prebytes(self):
+    def test_redirect_refuses_unexpected_table(self):
         bank = bytearray(_bank())
-        bank[SLOT02_ADDR - 0xE000] = 0x00
+        bank[U._SLOT02_TABLE + 1] = 0x00
         with self.assertRaises(ValueError):
-            U._patch_slot02_to_proto(bytes(bank), SLOT02_ADDR, UNIMPL_ADDR, PROTO_ADDR)
+            U._redirect_slot02_to_proto(bytes(bank), SLOT02_ADDR, PROTO_ADDR)
 
-    def test_patch_refuses_bad_addresses(self):
+    def test_redirect_refuses_bad_addresses(self):
         bank = _bank()
         with self.assertRaises(ValueError):
-            U._patch_slot02_to_proto(bank, 0xD000, UNIMPL_ADDR, PROTO_ADDR)
+            U._redirect_slot02_to_proto(bank, 0xD000, PROTO_ADDR)
         with self.assertRaises(ValueError):
-            U._patch_slot02_to_proto(bank, SLOT02_ADDR, UNIMPL_ADDR, 0xE050)
+            U._redirect_slot02_to_proto(bank, SLOT02_ADDR, 0xE050)
+        with self.assertRaises(ValueError):
+            U._redirect_slot02_to_proto(bank, SLOT02_ADDR, 0xFFF6)
+
+    def test_redirect_refuses_proto_without_prologue(self):
+        bank = bytearray(_bank())
+        bank[PROTO_ADDR - 0xE000] = 0xEA
+        with self.assertRaises(ValueError):
+            U._redirect_slot02_to_proto(bytes(bank), SLOT02_ADDR, PROTO_ADDR)
 
 
 class Slot33RedirectTests(unittest.TestCase):
@@ -140,34 +157,37 @@ class Slot33RedirectTests(unittest.TestCase):
 class UnifiedWindowsTests(unittest.TestCase):
     def test_ordered_union_diff_is_exactly_both_windows(self):
         original = _bank()
-        # Ordered fail-closed patches: slot-$02 first, then slot-$33, then slot-$03.
-        patched = U._patch_slot02_to_proto(original, SLOT02_ADDR, UNIMPL_ADDR, PROTO_ADDR)
+        # Ordered fail-closed redirects: slot-$02 first, then slot-$33, then slot-$03.
+        patched = U._redirect_slot02_to_proto(original, SLOT02_ADDR, PROTO_ADDR)
         patched = U._redirect_slot33_to_body(patched, STUB33_ADDR, BODY33_ADDR)
         patched = U._redirect_slot03_to_link(patched, STUB03_ADDR, LINK_ADDR)
         allowed = U.unified_api_windows(SLOT02_ADDR)
-        self.assertEqual(len(allowed), 5 + 3 + 3)
+        # Re-pinned for the linked $02 CD_BASE override + G5 table redirect.
+        self.assertEqual(len(allowed), 3 + 3 + 3)
         api_diff = [i for i in range(0x1000) if patched[i] != original[i]]
         # Builder semantics: inside the windows, all three windows nonempty,
         # all three patches byte-exact.
         self.assertTrue(set(api_diff) <= allowed)
-        slot02_window = set(range(SLOT02_ADDR - 0xE000, SLOT02_ADDR - 0xE000 + 5))
+        slot02_window = set(range(U._SLOT02_TABLE, U._SLOT02_TABLE + 3))
         slot33_window = set(range(U._SLOT33_TABLE, U._SLOT33_TABLE + 3))
         slot03_window = set(range(U._SLOT03_TABLE, U._SLOT03_TABLE + 3))
         self.assertTrue(set(api_diff) & slot02_window)
         self.assertTrue(set(api_diff) & slot33_window)
         self.assertTrue(set(api_diff) & slot03_window)
-        off = SLOT02_ADDR - 0xE000
-        self.assertEqual(bytes(patched[off:off + 5]),
-                         bytes((0x4C, PROTO_ADDR & 0xFF, (PROTO_ADDR >> 8) & 0xFF,
-                                0xEA, 0xEA)))
+        self.assertEqual(bytes(patched[U._SLOT02_TABLE:U._SLOT02_TABLE + 3]),
+                         bytes((0x4C, PROTO_ADDR & 0xFF, PROTO_ADDR >> 8)))
         self.assertEqual(bytes(patched[U._SLOT33_TABLE:U._SLOT33_TABLE + 3]),
                          bytes((0x4C, BODY33_ADDR & 0xFF, (BODY33_ADDR >> 8) & 0xFF)))
         self.assertEqual(bytes(patched[U._SLOT03_TABLE:U._SLOT03_TABLE + 3]),
                          bytes((0x4C, LINK_ADDR & 0xFF, (LINK_ADDR >> 8) & 0xFF)))
 
-    def test_windows_reject_bad_slot02_address(self):
+    def test_windows_reject_bad_table_addresses(self):
+        # The redirect functions stay fail-closed on a table/body outside bank0.
+        bank = _bank()
         with self.assertRaises(ValueError):
-            U.unified_api_windows(0xD000)
+            U._redirect_slot02_to_proto(bank, SLOT02_ADDR, 0x10000)
+        with self.assertRaises(ValueError):
+            U._redirect_slot02_to_proto(bank, True, PROTO_ADDR)
 
     def test_coincidental_byte_equality_is_tolerated(self):
         # A window byte may coincidentally match (shared low byte); the
@@ -176,7 +196,7 @@ class UnifiedWindowsTests(unittest.TestCase):
         bank = bytearray(_bank(body33=0xF134))
         bank[U._SLOT33_TABLE:U._SLOT33_TABLE + 3] = bytes((0x4C, 0x34, 0xE2))
         original = bytes(bank)
-        patched = U._patch_slot02_to_proto(original, SLOT02_ADDR, UNIMPL_ADDR, PROTO_ADDR)
+        patched = U._redirect_slot02_to_proto(original, SLOT02_ADDR, PROTO_ADDR)
         patched = U._redirect_slot33_to_body(patched, STUB33_ADDR, 0xF134)
         patched = U._redirect_slot03_to_link(patched, STUB03_ADDR, LINK_ADDR)
         allowed = U.unified_api_windows(SLOT02_ADDR)
@@ -186,7 +206,7 @@ class UnifiedWindowsTests(unittest.TestCase):
 
     def test_windows_are_disjoint_by_construction(self):
         windows = U.unified_api_windows(SLOT02_ADDR)
-        slot02 = set(range(SLOT02_ADDR - 0xE000, SLOT02_ADDR - 0xE000 + 5))
+        slot02 = set(range(U._SLOT02_TABLE, U._SLOT02_TABLE + 3))
         slot33 = set(range(U._SLOT33_TABLE, U._SLOT33_TABLE + 3))
         slot03 = set(range(U._SLOT03_TABLE, U._SLOT03_TABLE + 3))
         self.assertTrue(slot02.isdisjoint(slot33))

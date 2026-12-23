@@ -142,8 +142,9 @@ class G5Slot47ExclusionTests(unittest.TestCase):
         diff = {i for i in range(0x1000) if rom[i] != bank[i]}
         self.assertTrue(diff, f"{tag}: no API-area patch applied")
         self.assertLessEqual(diff, allowed, tag)
-        for window in (allowed.intersection(range(symbols["api_slot_02"] - 0xE000,
-                                                 symbols["api_slot_02"] - 0xE000 + 5)),
+        # Re-pinned for the linked $02 CD_BASE override + G5 table redirect:
+        # the $02 window is the 3-byte $E006 table entry, not the wrapper body.
+        for window in (allowed.intersection(range(3 * 0x02, 3 * 0x02 + 3)),
                        set(range(3 * 0x33, 3 * 0x33 + 3)),
                        set(range(3 * 0x03, 3 * 0x03 + 3))):
             self.assertTrue(diff & window, f"{tag}: patch window {sorted(window)} untouched")

@@ -540,13 +540,13 @@ class BuildRcroff2bHostTests(unittest.TestCase):
         # Full ExpG allowlist (Issue #843): the API-area diff of an ExpG
         # image is exactly the $4A/$25/$24/$36/$35/$2C/$2B table windows on
         # top of the base three windows; the dedicated helper pins the
-        # 11-window union (5 + 8*3 = 29 bytes).
+        # 11-window union (3 + 9*3 = 30 bytes).
         import sys
         sys.path[:0] = [str(ROOT / "tools")]
         import build_experimental_bios_boot as beb
         wall = beb.unified_api_windows_4a_25_24_36_35_2c_2b(0xE10A)
         prev = beb.unified_api_windows_4a_25_24_36_35_2c(0xE10A)
-        self.assertEqual(len(wall), 5 + 3 * 9)
+        self.assertEqual(len(wall), 3 + 3 * 9)
         self.assertTrue(prev < wall)
         self.assertEqual(wall - prev, set(range(3 * 0x2B, 3 * 0x2B + 3)))
 
@@ -558,17 +558,18 @@ class BuildRcroff2bHostTests(unittest.TestCase):
         w2b = beb.unified_api_windows_2b(0xE10A)
         w2c2b = beb.unified_api_windows_2c_2b(0xE10A)
         w2c = beb.unified_api_windows_2c(0xE10A)
-        self.assertEqual(len(base), 5 + 3 + 3)
-        self.assertEqual(len(w2b), 5 + 3 + 3 + 3)
+        # Re-pinned for the linked $02 CD_BASE override + G5 table redirect (3 B $02 window).
+        self.assertEqual(len(base), 3 + 3 + 3)
+        self.assertEqual(len(w2b), 3 + 3 + 3 + 3)
         self.assertTrue(base < w2b)
         self.assertEqual(w2b - base, set(range(3 * 0x2B, 3 * 0x2B + 3)))
-        self.assertEqual(len(w2c2b), 5 + 3 + 3 + 3 + 3)
+        self.assertEqual(len(w2c2b), 3 + 3 + 3 + 3 + 3)
         self.assertTrue(w2c < w2c2b)
         self.assertTrue(w2b < w2c2b)
         self.assertEqual(w2c2b - w2c, set(range(3 * 0x2B, 3 * 0x2B + 3)))
         # Full ExpG windows now enforced by test_expg_allowlist_is_the_11_window_union.
         wall = beb.unified_api_windows_4a_25_24_36_35_2c_2b(0xE10A)
-        self.assertEqual(len(wall), 5 + 3 + 3 + 3 + 3 + 3 + 3 + 3 + 3 + 3)
+        self.assertEqual(len(wall), 3 + 3 + 3 + 3 + 3 + 3 + 3 + 3 + 3 + 3)
         # Default entry point unchanged (three windows only).
         import build_ipl_loader_g5_2base as b2
         self.assertEqual(b2.api_windows_for(0xE10A), base)
