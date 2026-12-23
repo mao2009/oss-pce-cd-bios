@@ -27,13 +27,22 @@
         "status": "UNKNOWN",
         "note": "reference System Card contract not verified; DEV-only project spec"
       },
-      "implementation": null,
-      "host_evidence": [],
-      "real_core_evidence": [],
+      "implementation": {
+        "source": "src/overrides/slot_01.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own contract defined for this DEV ROM (Issue #10); no reference contract is asserted; the bus-reset primitive is grounded in the measured diagnostic src/cd_reset_probe.s"
+      },
+      "host_evidence": [
+        "tests/host/test_cd_reset_dev.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_cdreset.py"
+      ],
       "approval": {
         "approved_by": null,
         "review_ref": null
-      }
+      },
+      "note": "DEV ROM implemented and real-core tested against a project-defined contract; NOT_READY until owner approval is recorded. Genuine System Card ABI remains UNKNOWN."
     },
     {
       "id": 2,

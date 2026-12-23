@@ -644,7 +644,7 @@ class PublicDocsMutationTest(unittest.TestCase):
 
     def test_expected_counts_follow_the_ledger_not_a_typed_constant(self):
         slots = json.loads(json.dumps(LEDGER["slots"]))
-        slots[1]["implementation"] = {"source": "src/overrides/slot_XX.s"}
+        slots[0]["implementation"] = {"source": "src/overrides/slot_XX.s"}
         expected = expected_counts(slots, JSR_GATE["slots"])
         self.assertEqual(expected["dev"], EXPECTED["dev"] + 1)
         self.assertEqual(expected["stub"], EXPECTED["stub"] - 1)
@@ -725,7 +725,11 @@ class SnapshotShaBindingTests(unittest.TestCase):
         # (c)
         self.assertEqual(stale_hits("Main 2954e90 has 13 DEV implementations."), [])
         json_ld = ('      "description": "Development-only open-source replacement for the PC Engine. '
+<<<<<<< HEAD
                    'Thirty DEV-only implemented slots in this revision (EX_GETVER, EX_JOYSNS, EX_JOYREP, EX_SCRSIZ, EX_IRQOFF, EX_BGON, EX_DSPON, EX_SETRCR, EX_SETRED, EX_SETWRT, EX_SETDMA; '
+=======
+                   'Thirty-one DEV-only implemented slots in this revision (EX_GETVER, EX_JOYSNS, EX_JOYREP, EX_SCRSIZ, EX_IRQOFF, EX_BGON, EX_DSPON, EX_SETRCR, EX_SETRED, EX_SETWRT, EX_SETDMA; '
+>>>>>>> origin/main
                    'none approved or ABI-verified). 50 nonreturning stub slots in this revision. '
                    'On main 5a8dc5a, 14 DEV-only slots and 67 nonreturning stubs (no EX_BGON); full ABI.",')
         self.assertEqual(stale_hits(json_ld), [])

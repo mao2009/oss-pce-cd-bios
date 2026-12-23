@@ -189,6 +189,17 @@ class CoordinateCandidateTests(unittest.TestCase):
         self.assertIsNone(out[S.BASE_PLUS_BLOCK])
         self.assertIsNone(self.adapter.coordinate_candidates(149, 0)[S.MSF_FRAMES_FROM_00_00_00])
 
+    def test_base_interpretations_at_the_index01_boundary(self):
+        # (i) ABS_LBA, (ii) INDEX 01 origin, (iii) MSF origin are separate labels.
+        same = self.adapter.coordinate_candidates(10, 150, index01=150)
+        self.assertEqual(same[S.BASE_PLUS_BLOCK], same[S.TRACK_START_PLUS_BLOCK])
+        after = self.adapter.coordinate_candidates(10, 150, index01=300)
+        self.assertNotEqual(after[S.BASE_PLUS_BLOCK], after[S.TRACK_START_PLUS_BLOCK])
+        before = self.adapter.coordinate_candidates(10, 300, index01=150)
+        self.assertNotEqual(before[S.BASE_PLUS_BLOCK], before[S.TRACK_START_PLUS_BLOCK])
+        self.assertEqual(self.adapter.coordinate_candidates(10, 0)[S.ABS_LBA],
+                         self.adapter.coordinate_candidates(10, 0)[S.BASE_PLUS_BLOCK])
+
     def test_rejects_non_int_and_bool(self):
         for args in ((True, 0), (0, False), (1.0, 0), (0, "1")):
             with self.assertRaises(ValueError):

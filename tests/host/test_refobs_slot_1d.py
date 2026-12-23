@@ -476,5 +476,105 @@ class Slot1DPermitRequirementTests(unittest.TestCase):
         self.assertIn("bram isolation", note)
 
 
+class SyntheticEnumerationOracleTests(unittest.TestCase):
+    """PROJECT-INVENTED in-memory oracle: never real BRAM/MMIO, never $1D ABI."""
+
+    def setUp(self):
+        self.entries = [
+            slot_1d.SyntheticFileEntry("a", 1),
+            slot_1d.SyntheticFileEntry("b", 2),
+            slot_1d.SyntheticFileEntry("c", 3),
+        ]
+
+    def test_oracle_is_labelled_project_invented_and_abi_unknown(self):
+        self.assertEqual(slot_1d.ENUMERATION_ORACLE_EVIDENCE, "PROJECT-INVENTED")
+        self.assertEqual(slot_1d.ENUMERATION_ABI_STATUS, "UNKNOWN")
+
+    def test_empty_bram_ends_immediately(self):
+        result = slot_1d.enumerate_files(slot_1d.SyntheticBram())
+        self.assertEqual(result.entries, ())
+        self.assertEqual(result.termination, slot_1d.END_OF_LIST)
+
+    def test_enumeration_order_is_insertion_order(self):
+        bram = slot_1d.SyntheticBram(self.entries)
+        result = slot_1d.enumerate_files(bram)
+        self.assertEqual(result.entries, tuple(self.entries))
+        self.assertEqual([e.name for e in result.entries], ["a", "b", "c"])
+
+    def test_end_of_list_is_reported_only_after_every_entry(self):
+        bram = slot_1d.SyntheticBram(self.entries)
+        self.assertEqual(
+            slot_1d.enumerate_files(bram, max_entries=3).termination,
+            slot_1d.END_OF_LIST,
+        )
+
+    def test_capacity_limit_truncates_and_is_reported(self):
+        bram = slot_1d.SyntheticBram(self.entries)
+        result = slot_1d.enumerate_files(bram, max_entries=2)
+        self.assertEqual(result.entries, tuple(self.entries[:2]))
+        self.assertEqual(result.termination, slot_1d.CAPACITY_LIMIT)
+
+    def test_zero_capacity_limit_reports_capacity(self):
+        result = slot_1d.enumerate_files(slot_1d.SyntheticBram(self.entries), max_entries=0)
+        self.assertEqual(result.entries, ())
+        self.assertEqual(result.termination, slot_1d.CAPACITY_LIMIT)
+
+    def test_storage_capacity_is_enforced_on_append(self):
+        bram = slot_1d.SyntheticBram(capacity=1)
+        bram.append(self.entries[0])
+        with self.assertRaises(slot_1d.SyntheticBramFull):
+            bram.append(self.entries[1])
+        self.assertEqual(len(bram), 1)
+
+    def test_enumeration_is_read_only(self):
+        bram = slot_1d.SyntheticBram(self.entries)
+        before = bram.snapshot()
+        slot_1d.enumerate_files(bram)
+        slot_1d.enumerate_files(bram, max_entries=1)
+        self.assertEqual(bram.snapshot(), before)
+
+    def test_fault_injection_raises_without_a_partial_result(self):
+        bram = slot_1d.SyntheticBram(self.entries)
+        before = bram.snapshot()
+        with self.assertRaises(slot_1d.SyntheticEnumerationFault) as ctx:
+            slot_1d.enumerate_files(bram, fault_after=1)
+        self.assertEqual(ctx.exception.index, 1)
+        self.assertEqual(bram.snapshot(), before)
+
+    def test_fault_after_zero_fails_before_any_entry(self):
+        with self.assertRaises(slot_1d.SyntheticEnumerationFault):
+            slot_1d.enumerate_files(slot_1d.SyntheticBram(self.entries), fault_after=0)
+
+    def test_fault_beyond_end_is_not_triggered(self):
+        bram = slot_1d.SyntheticBram(self.entries)
+        self.assertEqual(
+            slot_1d.enumerate_files(bram, fault_after=len(self.entries)).entries,
+            tuple(self.entries),
+        )
+
+    def test_invalid_arguments_are_rejected(self):
+        bram = slot_1d.SyntheticBram(self.entries)
+        for kwargs in ({"max_entries": -1}, {"max_entries": True},
+                       {"fault_after": -1}, {"fault_after": "1"}):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ValueError):
+                    slot_1d.enumerate_files(bram, **kwargs)
+        with self.assertRaises(ValueError):
+            slot_1d.enumerate_files([self.entries[0]])
+
+    def test_synthetic_entry_rejects_invalid_fields(self):
+        with self.assertRaises(ValueError):
+            slot_1d.SyntheticFileEntry("", 0)
+        with self.assertRaises(ValueError):
+            slot_1d.SyntheticFileEntry("a", -1)
+        with self.assertRaises(ValueError):
+            slot_1d.SyntheticFileEntry("a", True)
+
+    def test_oracle_does_not_import_hardware_models(self):
+        source = Path(slot_1d.__file__).read_text(encoding="utf-8")
+        for forbidden in ("import mmap", "ioctl", "/dev/", "mmio_write"):
+            self.assertNotIn(forbidden, source)
+
+
 if __name__ == "__main__":
     unittest.main()

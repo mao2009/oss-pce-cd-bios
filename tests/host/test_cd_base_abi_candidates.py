@@ -96,5 +96,60 @@ class CandidateModelSyntheticTest(unittest.TestCase):
         self.assertEqual(probe("MSF_FRAMES_FROM_00_00_00", LEAD_IN - 1, 0, cd), REJECT)
 
 
+class BaseInterpretationBoundaryTests(unittest.TestCase):
+    """Base-interpretation candidates (i) ABS_LBA, (ii) INDEX 01 origin and
+    (iii) MSF 00:00:00 origin at the zero/INDEX01-boundary/overflow cases.
+
+    Host-side synthetic comparison only: it separates formulas, never proves
+    which one the callee uses."""
+
+    def test_zero_base_collapses_absolute_and_base_plus_block(self):
+        cd = SyntheticCD(index01_lba=LEAD_IN)
+        for block in (0, 5, LEAD_IN):
+            with self.subTest(block=block):
+                self.assertEqual(
+                    probe("ABS_LBA", block, 0, cd),
+                    probe("BASE_PLUS_BLOCK", block, 0, cd),
+                )
+
+    def test_index01_after_base_separates_the_candidates(self):
+        # INDEX 01 = 150, base 100 is before it: base-relative reads the track,
+        # track-relative runs past the end.
+        cd = SyntheticCD(index01_lba=LEAD_IN)
+        self.assertEqual(probe("BASE_PLUS_BLOCK", 60, 100, cd), 160)
+        self.assertEqual(probe("TRACK_START_PLUS_BLOCK", 60, 100, cd), REJECT)
+        self.assertNotEqual(
+            probe("BASE_PLUS_BLOCK", 60, 100, cd),
+            probe("TRACK_START_PLUS_BLOCK", 60, 100, cd),
+        )
+
+    def test_index01_before_base_separates_the_candidates(self):
+        # INDEX 01 = 150, base 160 is after it: both origins read the track, 10 apart.
+        cd = SyntheticCD(index01_lba=LEAD_IN)
+        self.assertEqual(probe("BASE_PLUS_BLOCK", 0, 160, cd), 160)
+        self.assertEqual(probe("TRACK_START_PLUS_BLOCK", 0, 160, cd), LEAD_IN)
+        self.assertNotEqual(
+            probe("BASE_PLUS_BLOCK", 0, 160, cd),
+            probe("TRACK_START_PLUS_BLOCK", 0, 160, cd),
+        )
+
+    def test_index01_equal_to_base_is_a_shared_boundary(self):
+        cd = SyntheticCD(index01_lba=LEAD_IN)
+        self.assertEqual(
+            probe("BASE_PLUS_BLOCK", 5, LEAD_IN, cd),
+            probe("TRACK_START_PLUS_BLOCK", 5, LEAD_IN, cd),
+        )
+
+    def test_msf_origin_has_no_value_below_lead_in(self):
+        cd = SyntheticCD(index01_lba=LEAD_IN)
+        self.assertEqual(probe("MSF_FRAMES_FROM_00_00_00", 0, 0, cd), REJECT)
+        self.assertEqual(probe("MSF_FRAMES_FROM_00_00_00", LEAD_IN, 0, cd), REJECT)  # LBA 0 is pregap
+
+    def test_overflow_is_rejected_for_every_additive_candidate(self):
+        cd = SyntheticCD(index01_lba=LEAD_IN)
+        self.assertEqual(probe("BASE_PLUS_BLOCK", MAX_U24, 1, cd), REJECT)
+        self.assertEqual(probe("TRACK_START_PLUS_BLOCK", MAX_U24, 0, cd), REJECT)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -60,3 +60,47 @@ only, it verifies that the scoped preservation service is compatible with the tw
 observed commercial+experimental call paths (as opposed to a guessed behavior).
 Synthetic-media coverage is separate, genuine ABI remains UNKNOWN, and no
 universal Carry requirement is established. Any divergence is reported, not patched over.
+
+## E. Preparation for a future genuine observation (Lane C, Round 44)
+
+Prepared without changing any gate:
+
+- `tests/fixtures/slot_4a_record_streams.json` -- synthetic,
+  `HYPOTHESIS`-labelled `entry`/`exit`/`return`/`abort` record streams in the
+  shape parsed by `tools/refobs/native_executor.py`. They were not produced by
+  a real core and are not ABI evidence.
+- `tests/fixtures/slot_4a_observation_plan.example.json` -- an illustrative
+  plan record with an **unsigned** approval draft. It is not a permit and is
+  never written into `spec/reference_observation_permits.json`.
+- `tools/refobs/local_4a_observe.py` -- a local harness skeleton that builds
+  the `$4A` plan, run binding, unsigned draft and sanitized artifact through
+  `observation_plan`, then always aborts with `GENUINE_EXECUTION_DISABLED`
+  before any executor call.
+- `tests/host/test_refobs_4a_preparation.py` -- fixture parsing plus
+  `$4A`-specific refusals: a genuine-marked executor is refused by the
+  envelope, the runner and the isolated child; native entry pinning refuses
+  the observed `$4A` entry; an unregistered non-synthetic image is
+  `NATIVE_INPUT_NOT_SYNTHETIC`; MPR `$F7`/`$FF` are refused.
+
+Still needed:
+
+1. **Technical:** a genuine `$4A` executor adapter. No approved `$4A` executor
+   exists, the native probe pins one non-`$4A` entry, and the reference-JSR
+   gate remains BLOCKED.
+2. **Owner ruling D-1..D-4** (`docs/local-vs-production-requirements.md` §7):
+   unsigned/local approval, whether detect-and-refuse MMIO control suffices,
+   the genuine-executor enablement conditions, and whether an equivalent
+   protection may replace process isolation.
+
+Unchanged state: `GENUINE_EXECUTION_DISABLED`, JSR gate BLOCKED, zero permits,
+ABI VERIFIED 0/81, DEV_CALLABLE 0, `release_eligible=false`.
+
+Exact command shape:
+
+- Today (abort/refusal paths only):
+  `python3 -m unittest tests.host.test_refobs_4a_preparation -v`
+- After the adapter and the rulings, one local attempt is shaped as
+  `local_4a_observe.observe(<approved $4A executor>, entry_state=..., limits=...,
+  approval=..., preparation=...)`. Today that call always raises
+  `Refused("GENUINE_EXECUTION_DISABLED")`, and the sentinel test proves the
+  executor is never invoked.

@@ -71,4 +71,4 @@ class DiagnosticBuildTests(unittest.TestCase):
         data=json.loads((self.root/'probes/manifest.json').read_text())
         # The probe manifest must never claim more than the single implemented slot.
         self.assertEqual(data['api_implementation'],API_IMPLEMENTATION)
-        self.assertEqual(set(data['images']),{'bank','call','irq1','irq2','timer','ram','api_jsr_01','api_jsr_1E'})
+        self.assertEqual(set(data['images']),{'bank','call','irq1','irq2','timer','ram','api_jsr_1E'})

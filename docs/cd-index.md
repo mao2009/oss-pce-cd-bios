@@ -18,6 +18,7 @@
 | [CD_SEEK ABI ledger](cd-seek-abi-ledger.md) | Caller-side ABI and position-designation evidence ledger for slot `$04` |
 | [CD_EXEC contract ledger](cd-exec-contract-ledger.md) | ABI contract ledger for slot `$05`, candidate `$E00F` |
 | [CD_RESET contract](cd-reset-contract.md) | CD_RESET calling contract plus bus-reset diagnostic note |
+| [CD_RESET DEV contract](01-cd-reset-contract.md) | Project-defined DEV contract for slot `$01` (bus reset, bounded); not the genuine ABI |
 | [CD boot loader spec](cd-boot-loader-spec.md) | Minimal CD boot-loader spec and synthetic boot media |
 | [CD load-and-execute probe](cd-load-exec-probe.md) | Development-only CD load-and-execute experiment |
 | [CD media state](cd-media-state.md) | Minimal firmware-side CD media-state determination path |

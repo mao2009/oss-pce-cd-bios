@@ -16,7 +16,11 @@ from api_halt_classify import (API_NOT_CONFIRMED, API_PC_MISMATCH, API_SLOT_MISM
                                OVERRIDES, SPEC_SLOTS, STUB_LABEL, all_slots, classify, implemented_slots)
 
 STUB = 0xE24F
+<<<<<<< HEAD
 FIRST_IMPLEMENTED = 0x03
+=======
+FIRST_IMPLEMENTED = 0x01
+>>>>>>> origin/main
 
 
 def run(reason, confirmed, pc, x):
