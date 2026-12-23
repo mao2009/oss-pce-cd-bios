@@ -57,8 +57,9 @@ class BuildDotmod24HostTests(unittest.TestCase):
             tab = data[3 * 0x24:3 * 0x24 + 3]
             fb = syms["api_slot_24"]
             self.assertEqual(tuple(tab), (0x4C, fb & 0xFF, (fb >> 8) & 0xFF))
-            self.assertEqual(data[3 * 0x24:3 * 0x24 + 3],
-                             self.normal[3 * 0x24:3 * 0x24 + 3])
+            # The $01 DEV service is excluded from G5, so G5 stubs need not equal
+            # the normal DEV addresses; check the generated stub shape instead.
+            self.assertEqual(data[fb - 0xE000:fb - 0xE000 + 3], bytes((0xA2, 0x24, 0x4C)))
             # Stub default must not link the experimental body.
             self.assertNotIn("ex_dotmod_entry", syms)
             self.assertNotIn(B1_BODY, data,
@@ -198,7 +199,8 @@ class BuildDotmod24HostTests(unittest.TestCase):
             data = rom.read_bytes()
             self.assertNotIn("ex_dotmod_entry", syms)
             at_24 = 3 * 0x24
-            self.assertEqual(data[at_24:at_24 + 3], self.normal[at_24:at_24 + 3])
+            fb = syms["api_slot_24"]
+            self.assertEqual(data[at_24:at_24 + 3], bytes((0x4C, fb & 0xFF, fb >> 8)))
             import json
             man = json.loads((Path(td) / "manifest-host-others-g5.json").read_text())
             self.assertIn("$4A", man["experimental_slots"])

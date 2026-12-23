@@ -141,9 +141,9 @@
         "candidate_entry": "0xE003",
         "candidate_name": "CD_RESET",
         "dev_abi_contract_status": "UNKNOWN",
-        "dev_impl_class": "STUB",
+        "dev_impl_class": "DEV",
         "dev_impl_state": "NOT_READY",
-        "dev_implementation_source": null,
+        "dev_implementation_source": "src/overrides/slot_01.s",
         "genuine_abi_verified": false,
         "reference_jsr_execution": "BLOCKED",
         "reference_jsr_gate_recorded": true,
@@ -5904,11 +5904,11 @@
       "BB_SYNTHETIC_VERIFIED": 0,
       "BB_UNTESTED": 81
     },
-    "dev_impl": 30,
+    "dev_impl": 31,
     "genuine_abi_verified": 0,
     "reference_jsr_allowed": 0,
     "release_eligible": false,
-    "stub_impl": 51,
+    "stub_impl": 50,
     "total": 81
   }
 }

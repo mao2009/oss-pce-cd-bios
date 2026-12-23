@@ -111,8 +111,9 @@ class BuildIrqon2cHostTests(unittest.TestCase):
             tab = data[3 * 0x2C:3 * 0x2C + 3]
             fb = syms["api_slot_2C"]
             self.assertEqual(tuple(tab), (0x4C, fb & 0xFF, (fb >> 8) & 0xFF))
-            self.assertEqual(data[3 * 0x2C:3 * 0x2C + 3],
-                             self.normal[3 * 0x2C:3 * 0x2C + 3])
+            # The $01 DEV service is excluded from G5, so G5 stubs need not equal
+            # the normal DEV addresses; check the generated stub shape instead.
+            self.assertEqual(data[fb - 0xE000:fb - 0xE000 + 3], bytes((0xA2, 0x2C, 0x4C)))
             # Stub default must not link the experimental body.
             self.assertNotIn("ex_irqon_entry", syms)
             self.assertNotIn(D2F_HEAD_MID, data,
