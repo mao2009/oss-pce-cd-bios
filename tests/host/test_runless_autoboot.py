@@ -76,6 +76,7 @@ from build_rom import build  # noqa: E402
 from build_startup import (  # noqa: E402
     EXPECTED_MPR,
     MARKER,
+    STARTUP_CODE,
     SYMBOL_OFFSETS,
     build_startup,
     verify_startup,
@@ -266,17 +267,22 @@ def _insert_wait_fragment(payload, fragment):
     bank = bytearray(payload[0x0000:0x2000])
     if len(bank) != 0x2000:
         raise ValueError("bank image missing")
-    # The 12 bytes are reclaimed from the BOOT tail gap, not from the bytes
-    # just before the vectors: OVERRIDES_HI ($FF7A-$FFF5) is now fully linked
-    # (round 49), so only the gap between the end of BOOT and $FF7A is padding.
-    # Dropping there keeps OVERRIDES_HI and the vectors in place while still
-    # shifting every BOOT byte after the anchor by exactly +12.
+    # The 12 bytes are reclaimed from the verified BOOT tail padding, never
+    # from the code: the startup builder places exactly STARTUP_CODE at $F000,
+    # so 0x1000 + len(STARTUP_CODE) is the first padding byte (the same code_end
+    # verify_diagnostic_tail checks). OVERRIDES_HI ($FF7A-$FFF5) is fully linked,
+    # so the padding window ends at $FF7A. Searching from the code end means a
+    # run of $FF bytes *inside* BOOT code can never be selected.
+    padding_start = 0x1000 + len(STARTUP_CODE)
+    if bytes(bank[padding_start:OVERRIDES_HI_FILE]) != b"\xff" * (OVERRIDES_HI_FILE - padding_start):
+        raise ValueError("BOOT tail is not all padding; refusing")
     drop_at = None
-    for i in range(anchor, OVERRIDES_HI_FILE - len(fragment) + 1):
+    for i in range(padding_start, OVERRIDES_HI_FILE - len(fragment) + 1):
         if bytes(bank[i:i + len(fragment)]) == b"\xff" * len(fragment):
             drop_at = i
+            break
     if drop_at is None:
-        raise ValueError("no 12-byte padding run in the BOOT gap; refusing")
+        raise ValueError("no 12-byte padding run in the BOOT tail; refusing")
     dropped = bytes(bank[drop_at:drop_at + len(fragment)])
     if dropped != b"\xff" * len(fragment):
         raise ValueError("mutant would clobber non-padding bytes; refusing")
@@ -547,6 +553,7 @@ class RunlessAutobootRealCoreTests(unittest.TestCase):
         # 12-byte insert shifts downstream +12: attribute RED to wait-loop
         # parking with shifted symbols/labels/vectors, never original symbols.
         mutant = make_run_wait_mutant(self.payload)
+
         self.assertNotEqual(mutant, self.payload)
         with self.assertRaises(ValueError):
             verify_startup(mutant, self.base)
@@ -605,6 +612,16 @@ class RunlessAutobootRealCoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_runless_autoboot(records, self.symbols)
 
+
+    def test_insert_refuses_when_boot_tail_is_not_padding(self):
+        # RED proof for CR50-01: a non-$FF byte anywhere in the BOOT tail must
+        # refuse, instead of the old "search backwards for any $FF run" behaviour
+        # that could delete bytes inside BOOT code.
+        padding_start = 0x1000 + len(STARTUP_CODE)
+        mutated = bytearray(self.payload)
+        mutated[padding_start] = 0x00
+        with self.assertRaisesRegex(ValueError, "BOOT tail is not all padding"):
+            make_run_wait_mutant(bytes(mutated))
 
 if __name__ == "__main__":
     unittest.main()
