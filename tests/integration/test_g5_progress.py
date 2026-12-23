@@ -105,6 +105,14 @@ class G5SyntheticMeasurementTests(unittest.TestCase):
         self.assertEqual((abc.get("A") or {}).get("apis"), 1)
         self.assertEqual((abc.get("B") or {}).get("apis"), 3)
         self.assertEqual((abc.get("C") or {}).get("apis"), 3)
+        # Both CD_RESET ($01) and CD_READ ($03) are implemented in this ROM.
+        # Pin the exact observed slot order, not only the count: the SEQ23
+        # chain must still be $02 -> $33 -> $03 and must never divert into
+        # the newly implemented $01 (a count alone would not show that).
+        synth = evidence["variants_synthetic"]
+        self.assertEqual([slot for slot, _ in synth["A"]["sequence_cold"]], [2])
+        for key in ("B", "C"):
+            self.assertEqual([slot for slot, _ in synth[key]["sequence_cold"]], [2, 51, 3])
         # The count split no longer detects an ineffective C patch, so pin it
         # at the byte level: the $E099 entry must reach the real $33 body in B
         # and the fake RTS in C. A stub or a patch applied to a bystander
