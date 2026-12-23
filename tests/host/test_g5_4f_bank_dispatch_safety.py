@@ -264,13 +264,14 @@ class G5BankDispatchSafetyTests(unittest.TestCase):
         # Main #1259 also lists $3F/$42/$44/$45 in G5_EXCLUDABLE_API_SLOTS as a
         # belt-and-suspenders (they are bank-dispatched, so the map-derived
         # fail-closed already covers them). $41/$4F are map-derived only.
-        # $01 CD_RESET is excludable without being bank-dispatched (the G5
-        # loader does not call it; excluding keeps the G5 images unchanged).
+        # $01 CD_RESET and $10 AD_RESET are excludable without being
+        # bank-dispatched (the G5 loader does not call them; excluding keeps
+        # the G5 images unchanged).
         # Pin the overlap exactly so no unexpected slot drifts into either set.
         self.assertEqual(derived & G5_EXCLUDABLE_API_SLOTS,
                          frozenset({0x3F, 0x42, 0x44, 0x45}))
         self.assertEqual(G5_EXCLUDABLE_API_SLOTS - derived,
-                         frozenset({0x01, 0x33, 0x47}))
+                         frozenset({0x01, 0x10, 0x33, 0x47}))
 
     def test_other_stub_entries_reject_with_the_correct_slot(self):
         """Normal regression: the real reject path is an exact stub, not "no dispatcher".

@@ -1,6 +1,6 @@
 """Issue #1248: minimal normal-DEV-boot logo display (focused host tests).
 
-(a) normal DEV ROM links bank7 code_data and bank0 LOGO_CALL below $E800;
+(a) normal DEV ROM links bank7 code_data and bank0 LOGO_CALL outside $E800-$EFFF;
 (b) the boot path calls logo_display_call exactly once before the loop;
 (c) G5 images contain no logo call and no bank7 dependency;
 (d) the wrapper preserves the documented MPR6/stack contract.
@@ -92,13 +92,15 @@ class NormalDevLogoLinkTests(unittest.TestCase):
         self.assertEqual(usage[7]["used"], 3608)
         self.assertEqual(usage[7]["free"], 4584)
 
-    def test_a_logo_call_segment_linked_below_e800_and_reserved_stays_ff(self):
+    def test_a_logo_call_segment_linked_outside_probe_overlay_and_reserved_stays_ff(self):
         segs = _segments(self.dbg)
         self.assertIn("LOGO_CALL", segs)
         start, size = segs["LOGO_CALL"]
         self.assertEqual(size, len(WRAPPER_BYTES))
-        self.assertGreaterEqual(start, 0xE100)
-        self.assertLessEqual(start + size, 0xE800)
+        # LOGO_CALL floats after OVERRIDES_HI to preserve OVERRIDES headroom and
+        # the diagnostic-tail gap; it must stay outside $E800-$EFFF and vectors.
+        self.assertGreater(start, 0xEFFF)
+        self.assertLessEqual(start + size, 0xFFF6)
         self.assertEqual(self.labels["logo_display_call"], start)
         # $E800-$EFFF diagnostic probe overlay remains pure $FF padding.
         self.assertEqual(self.rom[0x800:0x1000], b"\xff" * 0x800)

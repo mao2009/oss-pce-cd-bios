@@ -419,7 +419,9 @@ class AdSlotIdentityTests(unittest.TestCase):
         arow["real_core_evidence"] = ["tools/dev_implementations.py"]
         self.assertIs(approved["release_eligible"], False)
         self.assertIsNot(arow.get("release_eligible"), True)
-        self.assertEqual(arow["abi_contract"]["status"], "UNKNOWN")
+        # Slot $10 is now a project-defined DEV implementation (PROJECT_SPEC_ONLY),
+        # not an UNKNOWN stub; the release/approval gate must still refuse.
+        self.assertEqual(arow["abi_contract"]["status"], "PROJECT_SPEC_ONLY")
         problems = ad_release_problems(approved)
         label = "slot 10"
         self.assertFalse(any("needs owner approval strings" in p and label in p for p in problems),

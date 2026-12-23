@@ -197,12 +197,13 @@ class Bank7DataUnitTests(unittest.TestCase):
         bank0_cfg = (ROOT / "src" / "bank0.cfg").read_text(encoding="utf-8")
         self.assertIn("LOGO_CALL:", bank0_cfg)
 
-    def test_bank0_logo_call_below_e800_no_overrides_hi_change(self):
+    def test_bank0_logo_call_outside_probe_overlay_no_overrides_hi_change(self):
         bank0 = (ROOT / "src" / "bank0.cfg").read_text(encoding="utf-8")
-        # LOGO_CALL sits between OVERRIDES and the fixed BOOT segment (so it
-        # links below $E800); OVERRIDES_HI placement is unchanged.
-        self.assertLess(bank0.index("OVERRIDES:"), bank0.index("LOGO_CALL:"))
-        self.assertLess(bank0.index("LOGO_CALL:"), bank0.index("BOOT:"))
+        # LOGO_CALL floats after OVERRIDES_HI (above $E800-$EFFF probe overlay)
+        # so it does not consume OVERRIDES headroom or the diagnostic-tail gap;
+        # OVERRIDES_HI placement is unchanged.
+        self.assertLess(bank0.index("OVERRIDES_HI:"), bank0.index("LOGO_CALL:"))
+        self.assertLess(bank0.index("BOOT:"), bank0.index("OVERRIDES_HI:"))
         self.assertIn("OVERRIDES_HI: load = ROM0, type = ro, optional = yes, start = $FF7A;", bank0)
         # Scope the scan to code: a comment that merely mentions the bank7 logo
         # unit is not a placement regression, but any real logo reference in an

@@ -13,14 +13,14 @@
         "variant": "main",
         "defines": []
       },
-      "sha256": "8059f52133865d8abbdb17547568ee18606460311a9e219b2bcecfe6714d3f10",
+      "sha256": "bceb014265191faacd19d1d5ee24695632dcbbea0aae8aa7fc843316cb0444ec",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "python3 tools/build_rom.py --mode debug; build_ipl_loader_bios(original, out, sel=0x0109, mode='debug', variant='main', defines=())",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "Owner Round 44 integration ruling"
+        "reference": "Owner Round 44 integration ruling; Round 45 WIP $10 AD_RESET + layout fix"
       }
     },
     {

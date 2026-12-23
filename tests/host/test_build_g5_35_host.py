@@ -546,12 +546,12 @@ class BuildSprdma35HostTests(unittest.TestCase):
                     # Issue #1248: the G5 variant link excludes the LOGO_CALL
                     # wrapper that the excluded-layout normal reference links
                     # (19 B after its shorter OVERRIDES); that region is a
-                    # documented extra diff window here.
+                    # documented extra diff window here when present in $E000-$EFFF.
                     _wrapper = bytes.fromhex("08 48 43 40 48 78 a9 07 53 40 20 00 c0 68 53 40 68 28 60")
                     _logo_at = normal_excluded[:0x1000].find(_wrapper)
-                    self.assertGreaterEqual(_logo_at, 0)
-                    windows |= set(range(_logo_at, _logo_at + len(_wrapper)))
-                    self.assertEqual(len(windows), 11 + 3 * sum(v == "experimental" for v in combo) + len(_wrapper))
+                    _logo_window = set(range(_logo_at, _logo_at + len(_wrapper))) if _logo_at >= 0 else set()
+                    windows |= _logo_window
+                    self.assertEqual(len(windows), 11 + 3 * sum(v == "experimental" for v in combo) + len(_logo_window))
                     diff = {i for i in range(0x1000) if data[i] != normal_excluded[i]}
                     self.assertLessEqual(diff, windows)
                     # Issue #835 item 4: per selected redirect window,

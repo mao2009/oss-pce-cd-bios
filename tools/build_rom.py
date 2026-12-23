@@ -652,8 +652,10 @@ def verify_bank(bank: bytes, overridden: set[int] | None = None, dbg: dict | Non
     if reserved != b'\xFF' * len(reserved):
         off = next(i for i, b in enumerate(reserved) if b != 0xFF)
         raise ValueError(f'reserved $E800-$EFFF region not all padding at ${0xE800 + off:04X}')
-    if logo_target is not None and not (0xE100 <= logo_target < 0xE800):
-        raise ValueError(f'logo call target ${logo_target:04X} outside LOGO_CALL window $E100-$E7FF')
+    if logo_target is not None and not ((0xE100 <= logo_target < 0xE800) or (0xF000 <= logo_target < 0xFFF6)):
+        raise ValueError(
+            f'logo call target ${logo_target:04X} outside LOGO_CALL window '
+            f'($E100-$E7FF or $F000-$FFF5)')
     if overridden:  # stubs and table are sound; now the override bodies (structure only)
         if dbg is not None:
             verify_overrides(bank, overridden, dbg, deadline=deadline)

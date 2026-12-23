@@ -422,23 +422,26 @@ class BuildSatclr36HostTests(unittest.TestCase):
                             windows |= set(range(3 * slot, 3 * slot + 3))
                     # Issue #1248: the normal-DEV excluded reference links
                     # the bank0 LOGO_CALL wrapper (src/display/
-                    # logo_display_call.s, below $E800) after its shorter
-                    # OVERRIDES, but every G5 link excludes it
+                    # logo_display_call.s) but every G5 link excludes it
                     # (include_logo_wrapper=False; bank7 stays $FF there).
-                    # Derive the exact 19 B window from the reference bytes
-                    # (unique) and prove the G5 side is $FF padding, so this
-                    # is the documented exclusion, not a widened diff.
+                    # When LOGO_CALL is in $E000-$EFFF, derive the exact 19 B
+                    # window (unique) and prove the G5 side is $FF padding.
+                    # When LOGO_CALL is placed in the HI region it is outside
+                    # this $E000-$EFFF comparison and no window is needed.
                     _wrapper = bytes.fromhex(
                         "08 48 43 40 48 78 a9 07 53 40 20 00 c0 68 53 40 68 28 60")
                     _logo_at = normal_excluded[:0x1000].find(_wrapper)
-                    self.assertGreaterEqual(_logo_at, 0)
-                    self.assertEqual(normal_excluded[:0x1000].count(_wrapper), 1)
-                    self.assertLess(_logo_at + len(_wrapper), 0x800)
-                    self.assertEqual(
-                        data[_logo_at:_logo_at + len(_wrapper)],
-                        b"\xff" * len(_wrapper))
-                    windows |= set(range(_logo_at, _logo_at + len(_wrapper)))
-                    self.assertEqual(len(windows), 11 + 3 * sum(v == "experimental" for v in combo) + len(_wrapper))
+                    if _logo_at >= 0:
+                        self.assertEqual(normal_excluded[:0x1000].count(_wrapper), 1)
+                        self.assertLess(_logo_at + len(_wrapper), 0x800)
+                        self.assertEqual(
+                            data[_logo_at:_logo_at + len(_wrapper)],
+                            b"\xff" * len(_wrapper))
+                        _logo_window = set(range(_logo_at, _logo_at + len(_wrapper)))
+                    else:
+                        _logo_window = set()
+                    windows |= _logo_window
+                    self.assertEqual(len(windows), 11 + 3 * sum(v == "experimental" for v in combo) + len(_logo_window))
                     diff = {i for i in range(0x1000) if data[i] != normal_excluded[i]}
                     self.assertLessEqual(diff, windows)
                     # $02 fallback sequence: all 5 bytes must change (kept).

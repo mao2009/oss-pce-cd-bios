@@ -282,6 +282,7 @@ _DEV_NEEDS_DEV_ONLY = frozenset({
     "dev-cdreset",
     "dev-cdreset-integration",
     "dev-cdreset-api-integration",
+    "dev-adreset-api-integration",
     "dev-cd-base-integration",
     "dev-trace-integration",
     "dev-frame-tracer-cd-integration",
