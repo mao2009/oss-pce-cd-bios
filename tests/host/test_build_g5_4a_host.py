@@ -253,26 +253,26 @@ class BuildMemopen4AHostTests(unittest.TestCase):
         # Well-formed stub-table image redirects (4 KiB bank0 image; the
         # body check reads at the BOOT file offset like the real builder).
         bank = bytearray(b"\xff" * 0x2000)
-        bank[3 * 0x4A:3 * 0x4A + 3] = bytes((0x4C, 0x1D, 0xE2))
+        bank[3 * 0x4A:3 * 0x4A + 3] = bytes((0x4C, 0xE1, 0xFF))
         body_at = 0xFA10
         bank[body_at - 0xE000:body_at - 0xE000 + 2] = bytes((0x08, 0x48))
-        out = beb._redirect_slot4a_to_body(bytes(bank), 0xE21D, body_at)
+        out = beb._redirect_slot4a_to_body(bytes(bank), 0xFFE1, body_at)
         self.assertEqual(tuple(out[3 * 0x4A:3 * 0x4A + 3]),
                          (0x4C, body_at & 0xFF, (body_at >> 8) & 0xFF))
         # Wrong table bytes refuse.
         bank2 = bytearray(b"\xff" * 0x2000)
         bank2[3 * 0x4A:3 * 0x4A + 3] = bytes((0x4C, 0x00, 0x00))
         with self.assertRaises(ValueError):
-            beb._redirect_slot4a_to_body(bytes(bank2), 0xE21D, body_at)
+            beb._redirect_slot4a_to_body(bytes(bank2), 0xFFE1, body_at)
         # Body outside BOOT refuses.
         with self.assertRaises(ValueError):
-            beb._redirect_slot4a_to_body(bytes(bank), 0xE21D, 0xE100)
+            beb._redirect_slot4a_to_body(bytes(bank), 0xFFE1, 0xE100)
         # Bad prologue refuses.
         bank3 = bytearray(bytes(bank))
         assert len(bank3) >= 0x2000
         bank3[body_at - 0xE000:body_at - 0xE000 + 2] = bytes((0x60, 0xEA))
         with self.assertRaises(ValueError):
-            beb._redirect_slot4a_to_body(bytes(bank3), 0xE21D, body_at)
+            beb._redirect_slot4a_to_body(bytes(bank3), 0xFFE1, body_at)
         # Stub address outside BIOS window refuses.
         with self.assertRaises(ValueError):
             beb._redirect_slot4a_to_body(bytes(bank), 0x1000, body_at)

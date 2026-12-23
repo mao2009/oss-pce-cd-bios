@@ -89,10 +89,15 @@
 ; Contract sources are caller-side/public records only (see Issue #84 and
 ; docs/84-4a-contract.md); behavior beyond preservation is BLOCKED.
 .setcpu "huc6280"
+.ifdef EX_MEMOPEN_AS_OVERRIDE
+.segment "OVERRIDES_HI"
+.export api_slot_4A
+api_slot_4A:
+.else
 .segment "BOOT"
 .export ex_memopen_entry
-
 ex_memopen_entry:
+.endif
     php                       ; entry P (B forced only in the stacked image;
                               ; the latch has no B bit: SetP masks with $EF)
     pha                       ; entry A

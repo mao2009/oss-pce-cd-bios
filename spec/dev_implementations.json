@@ -1469,16 +1469,25 @@
       "candidate_name": "KEY_BIOS / EX_MEMOPEN",
       "state": "NOT_READY",
       "abi_contract": {
-        "status": "UNKNOWN",
-        "note": "reference System Card contract not verified; DEV-only project spec"
+        "status": "PROJECT_SPEC_ONLY",
+        "note": "reference System Card contract not verified; DEV-only preservation contract, genuine ABI UNKNOWN/BLOCKED (docs/84-4a-contract.md)"
       },
-      "implementation": null,
-      "host_evidence": [],
-      "real_core_evidence": [],
+      "implementation": {
+        "source": "src/overrides/slot_4A.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own preservation-only experimental body (src/ex_memopen.s, Issue #84); no reference code used; never claims the genuine KEY_BIOS/EX_MEMOPEN ABI"
+      },
+      "host_evidence": [
+        "tests/host/test_build_g5_4a_host.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/geargrafx_stage6_api_entry.py"
+      ],
       "approval": {
         "approved_by": null,
         "review_ref": null
-      }
+      },
+      "note": "DEV ROM links the 21 B preservation-only body at OVERRIDES_HI $FFE1 (OVERRIDES_HI exactly full); MPR1=$F8 gate, A/X/Y/P preserved, table $E0DE -> api_slot_4A. Genuine ABI remains UNKNOWN/BLOCKED; MPR1!=$F8 is unsafe. NOT_READY until owner approval; release_eligible false."
     },
     {
       "id": 75,
