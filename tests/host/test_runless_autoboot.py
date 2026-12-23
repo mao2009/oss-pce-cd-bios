@@ -115,6 +115,7 @@ RUN_WAIT_LOOP_OFFSETS = (5, 8, 10)
 # Z=1 so BNE never takes and the guest falls through to the shifted checkpoint.
 RUN_WAIT_DISABLED = bytes.fromhex("a9 00 8d 00 10 ad 00 10 29 00 d0 f9")
 MPR_READY_OFFSET = SYMBOL_OFFSETS["startup_mpr_ready"]
+OVERRIDES_HI_FILE = 0xFF7A - 0xE000  # bank0 file offset of the OVERRIDES_HI tail
 
 # Direct numeric spellings of the controller port $1000 (= 4096) that ca65
 # accepts in an absolute-address operand. The hex form allows leading zeros
@@ -265,7 +266,18 @@ def _insert_wait_fragment(payload, fragment):
     bank = bytearray(payload[0x0000:0x2000])
     if len(bank) != 0x2000:
         raise ValueError("bank image missing")
-    dropped = bytes(bank[0x1FF6 - len(fragment):0x1FF6])
+    # The 12 bytes are reclaimed from the BOOT tail gap, not from the bytes
+    # just before the vectors: OVERRIDES_HI ($FF7A-$FFF5) is now fully linked
+    # (round 49), so only the gap between the end of BOOT and $FF7A is padding.
+    # Dropping there keeps OVERRIDES_HI and the vectors in place while still
+    # shifting every BOOT byte after the anchor by exactly +12.
+    drop_at = None
+    for i in range(anchor, OVERRIDES_HI_FILE - len(fragment) + 1):
+        if bytes(bank[i:i + len(fragment)]) == b"\xff" * len(fragment):
+            drop_at = i
+    if drop_at is None:
+        raise ValueError("no 12-byte padding run in the BOOT gap; refusing")
+    dropped = bytes(bank[drop_at:drop_at + len(fragment)])
     if dropped != b"\xff" * len(fragment):
         raise ValueError("mutant would clobber non-padding bytes; refusing")
     old_unexpected = 0xF000 + SYMBOL_OFFSETS["startup_unexpected_interrupt"]
@@ -275,7 +287,8 @@ def _insert_wait_fragment(payload, fragment):
         raise ValueError("reset vector differs; refusing to place the RUN-wait")
     new_unexpected = old_unexpected + len(fragment)
     new_vectors = new_unexpected.to_bytes(2, "little") * 4 + b"\x00\xf0"
-    mutant = bank[:anchor] + fragment + bank[anchor:0x1FF6 - len(fragment)] + new_vectors
+    mutant = (bank[:anchor] + fragment + bank[anchor:drop_at]
+              + bank[drop_at + len(fragment):0x1FF6] + new_vectors)
     if len(mutant) != 0x2000:
         raise ValueError("mutant bank size drifted")
     out = bytearray(payload)
