@@ -143,6 +143,30 @@ INDEX 01 != 0 の条件が必要であることも確認している。実行可
   ブロック番号、READ LBA、INDEX 01 の LBA が整数でない記録（bool、小数、文字列）は ValueError で拒否する。
 - 試験: `tests/host/test_cd_base_probe.py` は合成記録で判定規則だけを試す（BIOS の証拠ではない）。
 
+## 4b. Round 44: 準備済みの範囲と未承認の範囲
+
+すべてホスト側の準備であり、BIOS の証拠ではない。ABI の分類（UNKNOWN）は変えない。
+
+- 境界テストの拡張: `tests/host/test_cd_base_model.py` と `tests/host/test_cd_base_abi_candidates.py`、
+  `tests/host/test_refobs_slot_02.py` に、問い (2) が名指す境界を追加した。基準の解釈 (i) ディスク LBA、
+  (ii) INDEX 01 起点、(iii) MSF 00:00:00 起点の比較、基準 0、24-bit のオーバーフロー（巻き戻さず拒否）、
+  INDEX 01 が基準より前/後の場合（負のブロックは拒否）である。合成テストのままで、どの候補が正しいかを決めない。
+- DEV 画像のガード: `tests/host/test_cd_base_slot02_dev_guard.py` は、
+  通常 DEV 画像で `$02` に override がなく（`src/overrides/slot_02.s` なし）、API テーブルの `api_slot_02` が
+  `ldx #$02; jmp api_unimplemented`（非復帰）であり、`api_unimplemented` が戻らないループであること、
+  JSR ゲートが BLOCKED（`execution_permitted=false`、`jsr_count=0`）、permit が NOT_ISSUED、
+  `spec/api_contracts.json` の全契約フィールドが UNKNOWN のままであることを固定する。
+- 真正観測の準備記録: `tools/refobs/observation_plan.py` にスロット `$02`/`$1D` の `SlotPlan` を追加した。
+  項目は entry state（HYPOTHESIS）、観測項目（レジスタ、フラグ、作業 RAM、MPR、スタック、戻り）、
+  MMIO 許可リスト（空）、禁止範囲（`$1802-$1804`、`$1402-$1403`）、承認後の正確なコマンドである。
+  `validate_slot_plan` は構造だけを検証し（実行時 preflight、上限、空の MMIO）、
+  `dry_run_slot_plan` は `GENUINE_EXECUTION_DISABLED` / `NO_APPROVED_EXECUTOR` で拒否する。
+  これが期待される PASS であり、実行はしていない。
+
+未承認のまま残るもの: 実 System Card ROM、使い捨て BRAM イメージ、承認済みエグゼキュータ、
+JSR ゲートの ALLOWED 化、MMIO pre-block（#173）、permit の発行、オーナーによる実行承認。
+これらがそろうまで (1)〜(6) の呼出先は BLOCKED / UNKNOWN のままである。
+
 ## 5. 残る UNKNOWN と理由
 
 - (1)、(3)、(5)、(6) の呼出先の振る舞い: 実行可能な System Card CD_BASE がリポジトリにない（§4a で実測。DEV ROM の `$E006` は非復帰）。BIOS 本体はリポジトリに含めず、ユーザ所有のものを使う経路は本作業の範囲外である。

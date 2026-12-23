@@ -23,6 +23,10 @@ from .contract import EntryState, Limits, Observation, Refused
 from .executors import executor_identity
 from .permit import DEFAULT_CEILINGS, is_sha256
 from .sanitize import sanitize_code
+from .slots.slot_02 import ENTRY as ENTRY_02
+from .slots.slot_02 import SLOT as SLOT_02
+from .slots.slot_1d import ENTRY as ENTRY_1D
+from .slots.slot_1d import SLOT as SLOT_1D
 from .slots.slot_4a import API_ID, ENTRY, SLOT, Slot4AAdapter
 
 #: Ordered precondition codes. The order is part of the plan's stable output.
@@ -598,3 +602,186 @@ def return_evidence(observation):
     if kind == RETURN_PROVEN_RTI:
         return RETURN_PROVEN_RTI
     return RETURN_UNKNOWN
+
+
+# --- genuine-observation plan records for $02 / $1D (Round 44) ---------------
+#
+# Preparation only. No record here authorizes a run: genuine execution stays
+# disabled and both slots keep their UNKNOWN ABI. The entry state is a
+# candidate HYPOTHESIS, the observation items are what a run must record, and
+# the post-approval command is the exact command that consumes an Owner
+# approval -- it can only reach the structural dry-run while the gate is
+# BLOCKED.
+
+GENUINE_EXECUTION_DISABLED = "GENUINE_EXECUTION_DISABLED"
+NO_APPROVED_EXECUTOR = "NO_APPROVED_EXECUTOR"
+
+#: Every item a genuine observation must record for one slot. Registers, flags,
+#: work RAM, MPR, stack and return are kept as separate items so no one of them
+#: can be inferred from another.
+OBSERVATION_ITEM_CODES = (
+    "REGISTERS_ENTRY",
+    "REGISTERS_EXIT",
+    "FLAGS_ENTRY",
+    "FLAGS_EXIT",
+    "WORK_RAM_DELTA",
+    "MPR_ENTRY",
+    "MPR_EXIT",
+    "STACK_ENTRY",
+    "STACK_EXIT",
+    "RETURN_CORRELATED",
+    "RETURN_PROVEN",
+)
+
+#: MMIO is never allowed: the allowlist stays empty and these registers stay
+#: refused (tools/refobs/mmio.py, Issue #737).
+PROHIBITED_MMIO_ADDRESSES = (0x1802, 0x1804, 0x1402, 0x1403)
+PROHIBITED_MMIO_RANGES = ((0x1802, 0x1804), (0x1402, 0x1403))
+
+#: Work RAM mapped in MPR1 ($F8 -> $2000-$3FFF); the other pages are the
+#: candidate entry mapping, not an ABI fact.
+WORK_RAM_MPR = (0xFF, 0xF8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00)
+
+#: Candidate entry state shared by both plans. ``p`` keeps the IRQ mask set and
+#: ``sp`` is inside the work-RAM stack window: these are structural preflight
+#: values, not measured callee values.
+ENTRY_STATE_P = 0x04
+ENTRY_STATE_SP = 0x2FFE
+
+_SLOT_TARGETS = {
+    "slot-02": (SLOT_02, ENTRY_02),
+    "slot-1d": (SLOT_1D, ENTRY_1D),
+}
+
+
+@dataclass(frozen=True)
+class SlotPlan:
+    """Frozen preparation record for one $02/$1D genuine-observation attempt.
+
+    It carries no executor and no permit. ``observation_items`` is the fixed
+    set of facts a run must record, ``allowed_mmio`` is empty, and
+    ``prohibited_ranges`` covers every always-refused register.
+    """
+
+    api_id: str
+    slot: int
+    entry: int
+    entry_state: EntryState
+    limits: Limits
+    observation_items: tuple
+    allowed_mmio: tuple
+    prohibited_ranges: tuple
+    post_approval_command: tuple
+
+
+def _slot_target(api_id):
+    try:
+        return _SLOT_TARGETS[api_id]
+    except (KeyError, TypeError):
+        raise Refused("PLAN_UNKNOWN_SLOT") from None
+
+
+def post_approval_command(api_id):
+    """Exact argv an approved host runs for ``api_id``.
+
+    It invokes the structural dry-run: while genuine execution is disabled that
+    is the only command that exists, and after an Owner approval it still
+    refuses instead of executing.
+    """
+    return (
+        "python3",
+        "-c",
+        "from refobs.observation_plan import dry_run_slot_plan, slot_plan; "
+        f"print(dry_run_slot_plan(slot_plan({api_id!r})))",
+    )
+
+
+def slot_plan(api_id):
+    """Build the frozen $02/$1D preparation plan. It never authorizes execution."""
+    slot, entry = _slot_target(api_id)
+    entry_state = EntryState(
+        slot=slot,
+        entry=entry,
+        a=0x00,
+        x=0x00,
+        y=0x00,
+        p=ENTRY_STATE_P,
+        sp=ENTRY_STATE_SP,
+        mpr=WORK_RAM_MPR,
+    )
+    return SlotPlan(
+        api_id=api_id,
+        slot=slot,
+        entry=entry,
+        entry_state=entry_state,
+        limits=Limits(),
+        observation_items=OBSERVATION_ITEM_CODES,
+        allowed_mmio=(),
+        prohibited_ranges=PROHIBITED_MMIO_RANGES,
+        post_approval_command=post_approval_command(api_id),
+    )
+
+
+def _prohibited_ranges_complete(ranges):
+    """True only when every always-refused MMIO address is inside a listed range."""
+    try:
+        pairs = tuple((int(low), int(high)) for low, high in ranges)
+    except Exception:
+        return False
+    return all(
+        any(low <= address <= high for low, high in pairs)
+        for address in PROHIBITED_MMIO_ADDRESSES
+    )
+
+
+def validate_slot_plan(plan):
+    """Structural validation only; never executes anything.
+
+    Reuses the runtime entry preflight, the documented permit ceilings and the
+    empty-MMIO rule. Raises :class:`Refused` with a fixed code on the first
+    violation and returns ``plan`` unchanged when every check passes.
+    """
+    if not isinstance(plan, SlotPlan):
+        raise Refused("PLAN_INVALID")
+    slot, entry = _slot_target(plan.api_id)
+    if plan.slot != slot or plan.entry != entry:
+        raise Refused("PLAN_SLOT_ENTRY_MISMATCH")
+    if not isinstance(plan.entry_state, EntryState):
+        raise Refused("ENTRY_STATE_MALFORMED")
+    target = _TargetBinding(plan.slot, plan.entry)
+    for check in preflight.CHECKS:
+        check(plan.entry_state, target)
+    _validate_limits(plan.limits)
+    if tuple(plan.observation_items) != OBSERVATION_ITEM_CODES:
+        raise Refused("PLAN_ITEMS_INCOMPLETE")
+    if not _allowlist_empty(plan.allowed_mmio):
+        raise Refused("PLAN_MMIO_NOT_EMPTY")
+    if not _prohibited_ranges_complete(plan.prohibited_ranges):
+        raise Refused("PLAN_PROHIBITED_RANGES_INCOMPLETE")
+    command = plan.post_approval_command
+    if not (
+        isinstance(command, tuple)
+        and command
+        and all(isinstance(token, str) and token for token in command)
+    ):
+        raise Refused("PLAN_COMMAND_INVALID")
+    return plan
+
+
+def dry_run_slot_plan(plan):
+    """Validate ``plan`` structurally and return the expected refusal.
+
+    A PASS means: the plan is structurally complete AND genuine execution is
+    still refused. It never calls an executor and never turns the refusal into
+    a permission.
+    """
+    validate_slot_plan(plan)
+    return {
+        "api_id": plan.api_id,
+        "slot": plan.slot,
+        "entry": plan.entry,
+        "executed": False,
+        "execution": GENUINE_EXECUTION_DISABLED,
+        "reason": NO_APPROVED_EXECUTOR,
+        "items": OBSERVATION_ITEM_CODES,
+    }
