@@ -329,7 +329,7 @@ def _redirect_slot4a_to_body(bank: bytes, slot4a_stub: int, memopen_entry: int) 
         if type(addr) is not int or not 0xE000 <= addr <= 0xFFFF:
             raise ValueError(f"{name} address {addr!r} outside BIOS window $E000-$FFFF")
     if not 0xE100 <= slot4a_stub < 0xFFF6:
-        raise ValueError(f"slot $4A fallback stub ${slot4a_stub:04X} outside bank0 body")
+        raise ValueError(f"slot $4A entry ${slot4a_stub:04X} outside bank0 body")
     if not 0xF000 <= memopen_entry < 0xFFF6:
         raise ValueError(f"experimental slot $4A body ${memopen_entry:04X} outside the BOOT region")
     out = bytearray(bank)

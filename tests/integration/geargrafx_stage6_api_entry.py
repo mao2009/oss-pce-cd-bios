@@ -43,7 +43,8 @@ PRES = 0x2F80
 MARK_A = 0xAB
 MARK_B = 0xCD
 CONTROL = (0x1E, "ex_getver")
-TRAPS = ((0x02, "cd_base"), (0x4A, "key_bios_ex_memopen"), (0x1D, "bm_files"))
+TRAPS = ((0x02, "cd_base"), (0x1D, "bm_files"))
+CONTROLS = (CONTROL, (0x4A, "key_bios_ex_memopen"))
 
 
 def entry_of(slot: int) -> int:
@@ -130,7 +131,7 @@ def main():
     results = {}
     with tempfile.TemporaryDirectory(prefix="pce-stage6-") as tmp:
         folder = Path(tmp)
-        for slot, name in (CONTROL, *TRAPS):
+        for slot, name in (*CONTROLS, *TRAPS):
             code = payload(entry_of(slot))
             halt = 0x3000 + len(code) - 2
             labels = out / f"labels-{slot:02X}.txt"
@@ -140,7 +141,7 @@ def main():
             variant = folder / f"{name}.pce"
             variant.write_bytes(rom_bytes)
             records = t.execute(probe, variant, disc, labels, t.STEP_BUDGET)
-            trap = slot != CONTROL[0]
+            trap = slot not in (c[0] for c in CONTROLS)
             observed = judge_records(records, symbols, slot, halt, symbols["api_unimplemented"], trap)
             results[name] = {"slot": f"${slot:02X}", "entry": f"${entry_of(slot):04X}",
                              "expected": "TRAP" if trap else "RETURN", **observed}
