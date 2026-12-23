@@ -51,11 +51,13 @@ def _manifest(map_dict: dict, image: bytes) -> dict:
 
 class BankShaFieldSetTests(unittest.TestCase):
     def test_dev_map_fields_cover_every_used_bank(self):
-        # normal DEV: bank0 common, $3F in bank1, $42 in bank4, $45 in bank3,
-        # $44 in bank5, $41/$4F in bank6, #1248 logo code_data in bank7.
+        # normal DEV: bank0 common, $3F in bank1, $03 CD_READ code_data in
+        # bank2, $45 in bank3, $42 in bank4, $44 in bank5, $41/$4F in bank6,
+        # #1248 logo code_data in bank7.
         self.assertEqual(manifest_bank_sha_fields(DEV_MAP),
-                         ("bank0_sha256", "bank1_sha256", "bank3_sha256",
-                          "bank4_sha256", "bank5_sha256", "bank6_sha256", "bank7_sha256"))
+                         ("bank0_sha256", "bank1_sha256", "bank2_sha256",
+                          "bank3_sha256", "bank4_sha256", "bank5_sha256",
+                          "bank6_sha256", "bank7_sha256"))
 
     def test_experimental_map_fields_cover_every_used_bank(self):
         # experimental additionally places $34 in bank2, $42 in bank4 and
@@ -101,7 +103,7 @@ class BankShaImageBindingTests(unittest.TestCase):
     def test_undeclared_bank_field_refused(self):
         image = self._dev_image()
         manifest = _manifest(DEV_MAP, image)
-        manifest["bank2_sha256"] = "ab" * 32
+        manifest["bank8_sha256"] = "ab" * 32
         with self.assertRaisesRegex(ValueError, "undeclared"):
             verify_bank_sha_bindings(image, manifest, DEV_MAP)
 
