@@ -98,8 +98,10 @@ class G5SyntheticMeasurementTests(unittest.TestCase):
         self.assertEqual(evidence["pinned_geargrafx"], M.PINNED_GEARGRAFX)
         abc = evidence.get("comparison_abc", {})
         # Measured on the pinned core: A reaches 1 API; B and C both reach
-        # 3 APIs ($03) because $33 is an implemented linked override that
-        # returns (B) or is faked to RTS (C), so B/C are not count-split.
+        # 3 APIs ($02->$33->$03). $33 is an implemented linked override that
+        # returns (B) or is faked to RTS (C); $03 is an implemented DEV slot
+        # that returns error 9 for this payload's arguments. B/C are therefore
+        # not count-split and both halt cleanly after the three TABLE calls.
         self.assertEqual((abc.get("A") or {}).get("apis"), 1)
         self.assertEqual((abc.get("B") or {}).get("apis"), 3)
         self.assertEqual((abc.get("C") or {}).get("apis"), 3)

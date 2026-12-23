@@ -17,10 +17,12 @@ Variants (built WITHOUT waiting for Agent A/B completion):
 
 Synthetic measurement: a 3-API SEQ23 chain (JSR $E006 slot2 -> JSR $E099
 slot51 -> JSR $E009 slot3) on a synthetic IPL disc. Measured differential on
-the pinned core: A stops at the 1st API (stub X=2); B and C both reach the
-3rd ($03, X=3), because $33 is an implemented linked override that returns
-and the C fake-RTS patch of $33 changes no recorded call. B and C are
-distinguished by their ROM bytes, not by the call sequence.
+the pinned core: A stops at the 1st API (stub X=2); B and C both reach and
+return from the 3rd API ($03 is an implemented DEV slot that returns error 9
+for the SEQ23 payload's arguments), so both complete the payload and halt
+cleanly after three TABLE calls. $33 returns in B (implemented linked
+override) and is faked to RTS in C; the C patch changes no recorded call.
+B and C are distinguished by their ROM bytes, not by the call sequence.
 Commercial measurement (opt-in --commercial only): the game IPL itself from
 ./rom/*.cue (auto-detect, read-only, sanitized, stat-only SEL derivation).
 
@@ -581,12 +583,14 @@ def main(argv=None) -> int:
                                 "verdict": r.get("verdict")} if r else {"verdict": "NOT_RUN"})
         evidence["variants_synthetic"] = results
         evidence["comparison_abc"] = comparison
-        # $33 is an implemented linked override that returns, so B reaches
-        # $03: $02 is faked, $33 returns for real, $03 halts the stub. C's
-        # fake RTS at $33 produces the same call sequence, so only A is
-        # distinguished by count; the C patch itself is pinned at the byte
-        # level by tests/integration/test_g5_progress.py. Measured on the
-        # pinned core (b49ae82a): A=1, B=3, C=3.
+        # $02 is faked, $33 returns for real in B (implemented linked
+        # override) or is faked in C, and $03 is an implemented DEV slot
+        # that returns error 9 for the SEQ23 payload's arguments. B and C
+        # therefore complete the payload and halt cleanly after the same
+        # three TABLE calls; only A is distinguished by count, and the C
+        # patch itself is pinned at the byte level by
+        # tests/integration/test_g5_progress.py. Measured on the pinned core
+        # (b49ae82a): A=1, B=3, C=3.
         expected = {"A": 1, "B": 3, "C": 3}
         diff_note = []
         for key, want in expected.items():

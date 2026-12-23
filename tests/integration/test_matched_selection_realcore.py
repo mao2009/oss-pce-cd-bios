@@ -68,7 +68,7 @@ RES_OFF = 0x3100 - BUFFER_BASE
 UNIFIED_PAYLOAD_ASM = r"""
 .setcpu "huc6280"
 .segment "PAYLOAD"
-.export payload_entry, payload_done
+.export payload_entry, payload_done, payload_halt
 RESBASE = $3100
 MARK = $3F00
 RETVEC = $3F10
@@ -173,7 +173,16 @@ payload_entry:
     lda #$3C
     sta MARK+6
 payload_done:
+    ; D returns to the experimental boot through RETVEC. A/B/C (public IPL)
+    ; never install a return vector, so jmp (RETVEC) would indirect through
+    ; $0000 (the I/O page) and trap; halt at a labelled self-loop instead so
+    ; the end of the payload is an observable, meaningful halt.
+    lda RETVEC
+    ora RETVEC+1
+    beq payload_halt
     jmp (RETVEC)
+payload_halt:
+    bra payload_halt
 """
 
 
@@ -199,9 +208,9 @@ def build_unified_payload(out_dir, name="unified"):
     text = lbl.read_text(encoding="utf-8")
     found = {}
     for address, label in re.findall(r"^al ([0-9A-Fa-f]{6}) \.([A-Za-z_][A-Za-z_0-9]*)$", text, re.M):
-        if label in ("payload_entry", "payload_done"):
+        if label in ("payload_entry", "payload_done", "payload_halt"):
             found.setdefault(label, int(address, 16))
-    if set(found) != {"payload_entry", "payload_done"}:
+    if set(found) != {"payload_entry", "payload_done", "payload_halt"}:
         raise ValueError("unified payload labels missing")
     from build_cdload_exec import EXEC_ADDRESS
     if found["payload_entry"] != EXEC_ADDRESS:
@@ -281,8 +290,12 @@ class MatchedSelectionRealCoreTests(unittest.TestCase):
             raise ValueError(f"unified selection mismatch: {selected}")
         # D ROM (experimental XSEL boot, same cue/code).
         out_d = cls.work / "exp-unified"
+        # The D boot builder's custom-payload contract accepts exactly
+        # PAYLOAD_LABELS; payload_halt is an A/B/C-only halt target.
+        d_payload_symbols = {name: pay_syms[name]
+                             for name in ("payload_entry", "payload_done")}
         exp_path = build_experimental_bios_boot(normal_path, out_d, "debug",
-                                                 cue, code, pay_syms)
+                                                 cue, code, d_payload_symbols)
         exp = exp_path.read_bytes()
         if normal_path.read_bytes() != cls.normal:
             raise ValueError("BLOCKED: unified build mutated the normal DEV ROM input")
@@ -348,9 +361,11 @@ class MatchedSelectionRealCoreTests(unittest.TestCase):
         probe = compile_probe(probe_dir, "geargrafx_cdread_probe.cpp",
                               "geargrafx-matched-unified")
         # Labels: D uses trace-labels (clean halt via RETVEC); A/B/C use ROM
-        # stub labels + payload_done as unreached cd_halt_ok.
+        # stub labels + payload_halt (reached after $03 returns on A/B/C,
+        # where no RETVEC exists) as cd_halt_ok.
         d_labels = out_d / "trace-labels.txt"
-        pay_done = pay_syms["payload_done"]
+        pay_halt = pay_syms["payload_halt"]
+        cls.pay_halt = pay_halt
         cls.cases = {}
         roms = {"A": rom_a, "B": exp_b, "C": exp_c, "D": exp_path}
         # Resolve full halt labels from the link label files (the builder
@@ -367,7 +382,7 @@ class MatchedSelectionRealCoreTests(unittest.TestCase):
             rom = roms[variant]
             lab = label_map[variant]
             lp = cls.work / f"labels-{variant.lower()}.execute"
-            lp.write_text(f"cd_halt_ok {pay_done:04x}\n"
+            lp.write_text(f"cd_halt_ok {pay_halt:04x}\n"
                           f"cd_halt_fail {lab['cd_halt_fail']:04x}\n"
                           f"cd_unexpected_interrupt {lab['cd_unexpected_interrupt']:04x}\n"
                           f"api_unimplemented {lab['api_unimplemented']:04x}\n",
@@ -513,11 +528,13 @@ class MatchedSelectionRealCoreTests(unittest.TestCase):
                 self.assertNotIn("mpr0", rec)
 
     def test_variants_reach_expected_apis(self):
-        # A: 1 API ($02 stub X=2). B: $02 fake returns, $33 is now a linked
-        # override that returns, so B and C both reach the $03 stub (X=3).
-        # C: 3 APIs ($02+$33 fake, $03 stub X=3). D: 3 real + clean halt.
-        expected = {"A": ("api_unimplemented", 0x02), "B": ("api_unimplemented", 0x03),
-                    "C": ("api_unimplemented", 0x03), "D": ("cd_halt_ok", None)}
+        # A: 1 API ($02 stub X=2). B: $02 fake returns, $33 is a linked
+        # override that returns, and $03 is now an implemented DEV slot that
+        # returns error 9 for this payload's out-of-contract arguments, so the
+        # payload completes and halts at payload_halt. C: $02+$33 fake, same
+        # $03 result. D: 3 real + clean halt via RETVEC.
+        expected = {"A": ("api_unimplemented", 0x02), "B": ("cd_halt_ok", None),
+                    "C": ("cd_halt_ok", None), "D": ("cd_halt_ok", None)}
         for variant, (reason, x) in expected.items():
             records, _ = self.cases[variant]
             with self.subTest(variant=variant):
@@ -527,6 +544,36 @@ class MatchedSelectionRealCoreTests(unittest.TestCase):
                     self.assertTrue(run["halt_confirmed"])
                     if x is not None:
                         self.assertEqual(run["x"], x)
+
+    def test_bc_03_fails_closed_without_bus_access(self):
+        """B/C now execute the implemented $03 and must return cleanly.
+
+        The unified payload calls $03 with the mode-0 argument block left from
+        the $02 call (_dh=0, _ax=1, _bx=$8000). The DEV contract rejects that
+        destination (outside $2200-$3FFF) with error 9 BEFORE any CD bus
+        access. The payload stores $03's A at $3120, then writes its end
+        marker ($AA at $3100, $A5/$5A at $3F00) and halts at payload_halt.
+        SP $FF at the halt is the payload's own TXS value: it proves every
+        call, including $03, balanced the stack. MPR1 $F8 proves $03 did not
+        remap work RAM. No DATA_IN phase at the $03 LBA (SEL) proves the
+        fail-closed path performed no read.
+        """
+        for variant in ("B", "C"):
+            records, _ = self.cases[variant]
+            with self.subTest(variant=variant):
+                for run in records["RUN"]:
+                    self.assertEqual(run["reason"], "cd_halt_ok")
+                    self.assertTrue(run["halt_confirmed"])
+                    self.assertEqual(run["pc"], self.pay_halt)
+                    self.assertEqual(run["sp"], 0xFF)
+                    self.assertEqual(run["mpr"][1], 0xF8)
+                    buf = bytes.fromhex(run["buffer_hex"])
+                    self.assertEqual(buf[0x3100 - 0x2800], 0xAA)      # end marker
+                    self.assertEqual(buf[0x3120 - 0x2800], 9)         # $03 result
+                    self.assertEqual(buf[0x3F00 - 0x2800:0x3F02 - 0x2800], b"\xA5\x5A")
+                    phases = [r["load_sector"] for r in records["PHASE"]
+                              if r["cycle"] == run["cycle"] and r.get("scsi_phase") == 4]
+                    self.assertNotIn(SEL, phases)
 
     def test_d_transfers_2048b(self):
         from make_cd_image import sector_payload
@@ -637,13 +684,16 @@ class MatchedSelectionRealCoreTests(unittest.TestCase):
                 self.assertEqual([r["cycle"] for r in records["RUN"]], ["cold", "warm"])
                 recs = [unified_record(bytes.fromhex(r["buffer_hex"])) if variant == "D"
                         else None for r in records["RUN"]]
+                expected_stop = ("cd_halt_ok" if variant in ("B", "C") else "api_unimplemented")
                 for run in records["RUN"]:
                     if variant == "D":
                         self.assertEqual(run["pc"], self.manifest_d["trace_symbols"]["cd_halt_ok"])
                     else:
-                        self.assertEqual(run["reason"], "api_unimplemented")
+                        self.assertEqual(run["reason"], expected_stop)
                 stops[variant] = [r["reason"] for r in records["RUN"]]
         self.assertEqual(stops["A"], ["api_unimplemented", "api_unimplemented"])
+        self.assertEqual(stops["B"], ["cd_halt_ok", "cd_halt_ok"])
+        self.assertEqual(stops["C"], ["cd_halt_ok", "cd_halt_ok"])
         self.assertEqual(stops["D"], ["cd_halt_ok", "cd_halt_ok"])
         # Cold/warm identical for all (same inputs, same budget).
         for variant in ("A", "B", "C", "D"):
