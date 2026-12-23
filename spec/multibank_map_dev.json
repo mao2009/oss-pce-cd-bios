@@ -56,6 +56,18 @@
       "window": "0xC000-0xDFFF",
       "mpr": 6
     },
+    "2": {
+      "role": "code_data",
+      "window": "0xC000-0xDFFF",
+      "mpr": 6,
+      "sources": {
+        "code": "src/bank2/code_cd_read.s",
+        "data": "src/bank2/data_cd_read.s"
+      },
+      "entries": [
+        "cd_read_engine"
+      ]
+    },
     "3": {
       "role": "api_slot_45",
       "window": "0xC000-0xDFFF",

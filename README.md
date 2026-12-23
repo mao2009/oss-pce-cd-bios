@@ -40,13 +40,13 @@
 | What works today | What is not established |
 | :-- | :-- |
 | Reproducible DEV ROM and pinned Geargrafx diagnostics | A distributable, compatible System Card BIOS |
-| **30 of 81** project-defined DEV routines; **51** nonreturning stubs | Reference-BIOS ABI verification: **0 of 81** |
+| **31 of 81** project-defined DEV routines; **50** nonreturning stubs | Reference-BIOS ABI verification: **0 of 81** |
 | PUBLIC IPL and experimental CD-service integration on synthetic media | Retail title-screen success (**G5_OBSERVED=false**) |
 | Read-only commercial-CD tracing to the first blocking API | Approval of experimental routines as genuine BIOS services |
 
 <sub>Historical main `233bd189` (2026-12-01) snapshot: 22/81 DEV, 59 stubs. Snapshot: main `d00af136` (2026-12-10). This revision implements EX_SPRON ($30, Issue #58) and EX_SPROFF ($31, Issue #59). EX_BGOFF ($2F) and EX_DSPON ($32) were previously merged. The commercial observation diagrams retain the dated **2026-11-18** evidence tied to experimental commit `fa694281`; these are not live compatibility statistics. CI workflow badges reflect current GitHub Actions status. Historical reference: `f90c16b` (2026-10-22).</sub>
 
-Current revision DEV implementation count: **30/81**; current stubs: **51/81**; owner-approved **DEV_CALLABLE: 0**; reference **ABI VERIFIED: 0/81**; reference **JSR permitted: 0/81**. (Historical main `233bd189`: 22/81 DEV, 59 stubs; main `d00af136`.) These are distinct metrics; see [implementation status](docs/status.md).
+Current revision DEV implementation count: **31/81**; current stubs: **50/81**; owner-approved **DEV_CALLABLE: 0**; reference **ABI VERIFIED: 0/81**; reference **JSR permitted: 0/81**. (Historical main `233bd189`: 22/81 DEV, 59 stubs; main `d00af136`.) These are distinct metrics; see [implementation status](docs/status.md).
 
 ## Commercial CD observations
 

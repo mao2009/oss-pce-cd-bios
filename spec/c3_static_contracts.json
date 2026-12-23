@@ -89,6 +89,7 @@
       "src/trampoline/multibank_dispatcher_41.s",
       "src/trampoline/multibank_dispatcher_4F.s",
       "src/overrides/slot_50.s",
+      "src/overrides/slot_03.s",
       "src/reset_entry.s"
     ],
     "fixture": [
@@ -97,6 +98,8 @@
       "src/adt_dma_routine_boot.s",
       "src/bank1/slot_3F_bank1.s",
       "src/bank2/slot_34_bank2.s",
+      "src/bank2/code_cd_read.s",
+      "src/bank2/data_cd_read.s",
       "src/bank3/slot_45_bank3.s",
       "src/bank4/slot_42_bank4.s",
       "src/bank5/slot_44_bank5.s",
@@ -132,6 +135,8 @@
       "src/cd_base_proto.s": "experimental-only CD_BASE prototype fragment for synthetic media (Agent-A G5); never linked into the normal/production BIOS, not firmware code",
       "src/cd_load_exec_payload.s": "development-only payload of the load-and-execute experiment (#14 / #5)",
       "src/cd_load_exec_probe.s": "development-only load-and-execute experiment (#14 / #5)",
+      "src/bank2/code_cd_read.s": "DEV-only CD_READ engine (Issue #12) in the normal DEV ROM bank2 code+data unit; MPR3 destination bank comes from the caller argument and is not statically decidable, so it is outside the production static scope; not production BIOS, never ABI-verified",
+      "src/bank2/data_cd_read.s": "DEV-only CD_READ signature data unit (Issue #12) for bank2; data only (no instructions), linked into the normal DEV ROM code+data unit, not production BIOS",
       "src/cd_read_link.s": "experimental-only CD_READ link fragment for synthetic media (Agent-B G5); never linked into the normal/production BIOS, not firmware code",
       "src/cd_read_probe.s": "development-only CD-ROM2 sector-read diagnostic (#5)",
       "src/cd_reset_probe.s": "development-only CD-ROM2 bus-reset diagnostic (#10)",
@@ -544,6 +549,27 @@
     "src/overrides/slot_50.s": {
       "role": "api",
       "tam": [],
+      "transfers": []
+    },
+    "src/overrides/slot_03.s": {
+      "role": "api",
+      "tam": [
+        {
+          "mask": "0x40",
+          "value": "0x02",
+          "purpose": "MPR6 = bank2, the CD_READ engine code+data unit ($C000-$DFFF window); IRQ masked by SEI"
+        },
+        {
+          "mask": "0x40",
+          "value": "restore",
+          "reason": "caller MPR6 saved by TMA #$40 and restored on the success path before return"
+        },
+        {
+          "mask": "0x40",
+          "value": "restore",
+          "reason": "caller MPR6 restored on the bank-absent (signature mismatch) path"
+        }
+      ],
       "transfers": []
     },
     "src/reset_entry.s": {
