@@ -291,11 +291,12 @@ handed to `refobs.runner`, and does not change
 
 The probe emits `CAP`, `START`, `REC` and `END` records on stderr (the core logs
 to stdout). Each `REC` carries the instruction sequence number, PC, SP before
-and after, A/X/Y/P, the MPR snapshot, a cycle delta, the executed opcode, an
-explicit RTS flag with its stack-derived target, and every attributed write
-(address, width, new value, kind). The probe enforces an instruction budget and
-a hard record-byte cap; the adapter re-checks both. A stream whose `CAP`
-advertises a different instruction budget or byte cap than the executor
+and after, A/X/Y/P, the MPR snapshot before (`mpr_in`) and after (`mpr`) the
+instruction, a cycle delta, the executed opcode, an explicit RTS flag with its
+stack-derived target, and every attributed write (address, width, new value,
+kind, physical bank, bank region, origin). The probe enforces an instruction
+budget and a hard record-byte cap; the adapter re-checks both. A stream whose
+`CAP` advertises a different instruction budget or byte cap than the executor
 requested, or whose `END` advertises a different allowlist, is refused: the
 probe cannot widen its own mandate.
 
@@ -312,8 +313,29 @@ CPU-address breakpoint with no changed byte is recorded as `attempted` (the
 disassembled operand address) or `unattributed`. An attempted write is always
 refused: outside the allowlist it is `WRITE_OUTSIDE_ALLOWLIST`, and inside it
 is `WRITE_UNATTRIBUTED` because the actual written byte was not corroborated.
-`ST0/ST1/ST2` are recorded as `vdc`, and block transfers
-(`TII/TIN/TDD/TIA/TAI`) as `block`; both are refused.
+`ST0/ST1/ST2` are refused before execution and recorded as `vdc`, and block
+transfers (`TII/TIN/TDD/TIA/TAI`) as `block`; both are refused.
+
+**Write attribution (Issue #1306).** A probe that advertises the
+`write_attribution` capability must label every write and resolve every
+addressable store; an older stream without the field keeps the previous
+behaviour. For each write the adapter compares `mpr_in` and `mpr` on the written
+CPU page. When the page mapping is unchanged, the physical bank is the one
+mapped, and the child's `bank`/`region` claim (from the core's
+`Memory::GetBankType`) must agree with it: a contradiction is a record error,
+never a guess. The target is classified as `stack` (page 1, `$2100-$21FF`),
+`zero_page` (page 1, `$2000-$20FF` -- the HuC6280 zero page; `$0000-$1FFF` is
+the MPR0-mapped bank, never zero page), `ram` (work RAM), `hardware_page`
+(bank `$FF`), `backup_ram` (bank `$F7`), `unmapped` (`unused` bank) or
+`non_ram` (ROM/BIOS/card RAM/CD-ROM RAM). Only `stack`, `zero_page` and `ram`
+are ever accepted. A page whose mapping changed during the instruction is
+ambiguous and refused with
+`MPR_CHANGED` -- or `HARDWARE_PAGE_REACHABLE` when either side is `$FF`, so a
+transient hardware-page mapping is classified as MMIO instead of a generic MPR
+change -- and its bank is never guessed. The write origin is `cpu`, `interrupt`
+(the three bytes pushed by an IRQ entry), `block`, `vdc` or `unknown`; an
+`unknown` origin is always refused. An RTI pop is a read and produces no write
+record, so it has no write origin.
 
 ### Boundary connection (4-A/4-B/4-D/4-E)
 
@@ -386,26 +408,57 @@ process and the generic meter counts Python lines, not native instructions.
   envelope still begins and re-verifies the pinned original/working pair and
   fails closed on any change. The approved save-data condition
   (`save_data_protected is True`) is re-checked at the native boundary.
-- **RETURN proof (4-E).** An executed RTS maps to the formal
-  `return_proven` only when: it is the penultimate record, exactly one RTS
-exists, it popped two bytes, it restored the entry stack pointer, the next
-  record starts at the post-RTS stack pointer and at the stack-derived target,
-  `END` agrees on that target, the RTS flag matches opcode `$60`, and the run
-  did not stop abnormally. A faked RETURN, an abnormal stop or a partial run is
-  never success. RTI and IRQ/NMI entry stay `UNKNOWN` (`return_proof_kind`) and
-  are refused by the return-proof check, not assumed. The native abort codes
-  are registered in `sanitize.py`.
+- **RETURN proof (4-E).** An executed return instruction maps to the formal
+  `return_proven` only when: it is the penultimate record, exactly one return
+  exists, it popped the right number of bytes (two for RTS, three for RTI), it
+  restored the entry stack pointer, the next record starts at the post-return
+  stack pointer and at the stack-derived target, `END` agrees on that target,
+  the return flag matches its opcode (`$60`/`$40`), and the run did not stop
+  abnormally. A faked RETURN, an abnormal stop or a partial run is never
+  success. An observed IRQ/BRK entry must be matched by that corroborated RTI
+  (handler entry, pre-interrupt stack, interrupted PC, restored stack); an
+  unmatched entry stays `UNKNOWN` (`return_proof_kind`) and is refused by the
+  return-proof check, not assumed. The native abort codes are registered in
+  `sanitize.py`.
 
 ### MMIO guarantee scope (4-C)
 
 The native path does not relax the MMIO boundary: the allowlist stays empty by
-default and `$1802`, `$1804`, `$1402`, `$1403` stay always refused. Its guarantee
-is **detect and refuse**, not pre-block: ST0/ST1/ST2 and block transfers are
-recorded as `vdc`/`block` and refused after the instruction boundary; an
-attempted or unattributed store is always refused; any MPR holding `$FF` is a
-refusal, so the hardware page is excluded rather than observed. The pinned core
-cannot pre-block those device writes (`docs/173-safety-monitor-limits.md`), so
-no native run is accepted as evidence that they did not land.
+default and `$1802`, `$1804`, `$1402`, `$1403` stay always refused. The core
+itself has no veto: `Memory::Write` calls `CheckMemoryHooks` before dispatching
+to a device (`src/memory_inline.h:583` in the pinned core), but that hook only
+sets a debugger flag (`src/huc6280.cpp:892`), and `HuC6202::WriteFromCPU`
+(`src/huc6202_inline.h:168`) reaches the VDC without passing through
+`Memory::Write` at all.
+
+**Pre-blocked: ST0/ST1/ST2.** The probe owns the instruction step, so it refuses
+`ST0/ST1/ST2` *before* calling into the core
+(`tests/integration/native_executor_probe.cpp`). It emits one zero-cycle `vdc`
+record for the refused access -- the pre-block FACT that the opcode was never
+stepped -- and separately measures the VDC register that access would have
+mutated (address register for ST0, targeted data register for ST1/ST2) before
+and after, reported as `vdc_sentinel` on that record. The sentinel is only
+reported when both reads resolved; otherwise the field is `null`, so an
+unreadable sentinel is never two equal placeholders. The END reason separates
+the two claims: `vdc_write_blocked` requires a measured unchanged sentinel,
+`vdc_write_blocked_unmeasured` is the same pre-block without that confirmation,
+and `vdc_side_effect_observed` means the measured value changed. The adapter
+corroborates the reason: it needs exactly one zero-cycle ST-opcode `vdc` record
+as the last record, `blocked` needs an unchanged sentinel, `unmeasured` needs an
+absent one and a side-effect claim needs a changed one. The existing `vdc`
+mapping refuses the run with `VDC_WRITE_UNGUARDED` in every case. The synthetic
+fixtures cover ST0 (address-register sentinel `$05`) and ST1/ST2 (data register
+`$10`, sentinel `$1234`) and check that the targeted register is unchanged; a
+fourth targets an unreadable register and checks the `null`/`unmeasured` marker.
+
+**Still detect-and-refuse or excluded.** Block transfers are recorded as
+`block` and refused; an attempted or unattributed store is always refused. The
+hardware page is excluded rather than observed: any MPR holding `$FF` is a
+refusal, so `$1802/$1804/$1402/$1403`, CD-ROM and the VDC data port cannot be
+reached through `Memory::Read/Write` in an accepted run. A write into it is
+classified `hardware_page`, never accepted. No native run is accepted as
+evidence that a hardware-page device write did not land: the guarantee there is
+exclusion by the MPR invariant, not a device-level veto.
 
 ### Remaining gap to a fully genuine executor
 
@@ -415,25 +468,49 @@ This is not a genuine executor and the gate stays BLOCKED. The exact gaps are:
    not how many `Memory::Write` calls produced them. An idempotent write (same
    value) leaves no diff and becomes `attempted`/`unattributed`, which is
    refused rather than accepted.
-2. **No pre-side-effect interception.** `ST0/ST1/ST2` reach the VDC through
-   `WriteFromCPU()` and `$1802/$1804/$1402/$1403` complete their device write
-   before the instruction boundary. The probe detects and refuses these paths;
-   it cannot prevent them. `docs/173-safety-monitor-limits.md` records the same
-   in-core limit.
+2. **Pre-side-effect interception is partial.** `ST0/ST1/ST2` are now refused
+   by the probe before execution (sentinel-checked), but that is an
+   instruction-level check in the probe, not a core veto: a path that reached a
+   device without passing through the probe's step loop would not be caught
+   this way. `$1802/$1804/$1402/$1403`, CD-ROM and VDC data-port writes go
+   through the hardware page and remain excluded by the MPR invariant rather
+   than intercepted. `docs/173-safety-monitor-limits.md` records the in-core
+   limit; the memory hook fires before the write but cannot veto it.
 3. **No hardware-page tracing.** Any MPR holding `$FF` is a refusal, so writes
-   through the memory-mapped I/O page are not observed, only excluded.
+   through the memory-mapped I/O page are not observed, only excluded (now
+   classified `hardware_page`).
 4. **No bus-cycle or VDC-side-effect attribution.** The before/after diff
    covers only the eight CPU-mapped banks. VDC/VRAM effects of `ST0/ST1/ST2`
    and block transfers are outside it; those opcodes are recorded as
-   `vdc`/`block` and refused, not measured. Even for ordinary stores the diff
-   does not attribute effects to individual bus cycles.
-5. **No interrupt-return proof.** Only RTS is proven; RTI and IRQ/NMI entry are
-   not. A dynamic MPR change rejects the run.
-6. **No genuine ABI enablement.** The adapter is wired into the permit/envelope
+   `vdc`/`block` and refused, not measured. The ST sentinel covers only the one
+   register the access targets (and is absent when that register is
+   unreadable), not the rest of the VDC or VRAM. Even for ordinary stores the
+   diff does not attribute effects to individual bus cycles.
+5. **Interrupt-return proof covers one entry/return pair.** RTI is proven with
+   the same corroboration as RTS (three bytes popped, entry stack restored,
+   post-return record at the stack-derived target, `END` agreement), and an
+   observed IRQ/BRK entry must be matched by that RTI; an unmatched entry stays
+   `UNKNOWN` and is refused. Nested interrupts, or an RTI that restores an
+   unmasked I state, are refused rather than modelled. The PC Engine wires no
+   NMI source and the pinned core has no NMI execution path; real-hardware NMI
+   behavior is `UNKNOWN`. A dynamic MPR change still rejects the run.
+6. **Within-instruction MPR change is only visible if it persists.** The
+   before/after MPR snapshots (`mpr_in`/`mpr`) expose a mapping change across an
+   instruction, including one that is reverted before the next one. A `TAM`
+   that changes and restores the mapping inside a single instruction leaves the
+   two snapshots equal and is not observable; write attribution would then use
+   the unchanged mapping. A `TAM` that changes the mapping also runs before the
+   probe's post-instruction check, so an interrupt entry taken in the same step
+   can push its frame through the new mapping before the run is refused. No
+   such guest exists on this path today (the entry mapping is pinned and any
+   MPR change is refused), but it is a real limit of the snapshot method, not a
+   guarantee.
+7. **No genuine ABI enablement.** The adapter is wired into the permit/envelope
    path as an explicitly marked `NATIVE` executor, but it executes a synthetic
    guest only: there is no System Card ABI claim, the JSR gate stays BLOCKED
-   and `GENUINE_EXECUTION_DISABLED` is unchanged. RTI/IRQ entry is `UNKNOWN`,
-   and MMIO is detected/refused rather than pre-blocked.
-7. **Licensing.** The probe links the pinned GPL-3.0 core. GPL compliance for
+   and `GENUINE_EXECUTION_DISABLED` is unchanged. MMIO is pre-blocked for
+   `ST0/ST1/ST2` and otherwise detected/refused or excluded by the MPR
+   invariant, never accepted.
+8. **Licensing.** The probe links the pinned GPL-3.0 core. GPL compliance for
    linking, local execution and CI execution is unverified, as recorded in
    `docs/173-safety-monitor-limits.md`.

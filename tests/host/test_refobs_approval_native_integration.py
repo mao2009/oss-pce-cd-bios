@@ -20,6 +20,7 @@ The record-stream fixtures mirror ``test_refobs_native_executor`` deliberately:
 this module stays self-contained so a change here cannot silently weaken that
 module's fixtures.
 """
+import os
 import sys
 import tempfile
 import time
@@ -41,6 +42,7 @@ from refobs import (  # noqa: E402
     native_executor as ne,
     nonce_store,
     permit,
+    provenance,
     runner,
     sanitize,
 )
@@ -55,6 +57,10 @@ EXECUTOR = ne.NATIVE_EXECUTOR_ID
 KEY_ID = "test-only-owner-key"
 NONCE = "c" * 64
 MPR = [0x00, 0xF8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+MEMFD_SEALING = (
+    hasattr(os, "memfd_create")
+    and getattr(provenance, "_F_ADD_SEALS", None) is not None
+)
 
 
 class FixedClock:
@@ -217,16 +223,25 @@ class CombinedEnvelopeTests(unittest.TestCase):
             signature=self.private_key.sign(record.signing_bytes()).hex(),
         )
 
-    def probe(self, *, bios=None, budget=8, stream=None):
-        """A script stand-in for the pinned probe that records every launch."""
+    def probe(self, *, bios=None, budget=8, stream=None, read_bios_to=None):
+        """A script stand-in for the pinned probe that records every launch.
+
+        With ``read_bios_to`` it also records the exact bytes it reads from its
+        BIOS argument (``argv[1]``), so a test can tell which image executed.
+        """
         script = self.tmp / "probe.py"
+        read = ""
+        if read_bios_to is not None:
+            read = ("open(%r, 'wb').write(open(sys.argv[1], 'rb').read())\n"
+                    % str(read_bios_to))
         body = (
             "#!/usr/bin/env python3\n"
             "import sys\n"
             "open(%r, 'a').write('x')\n"
+            "%s"
             "for line in %r.splitlines():\n"
             "    print(line, file=sys.stderr)\n"
-            % (str(self.sentinel),
+            % (str(self.sentinel), read,
                stream or returned_stream(max_instructions=budget))
         )
         script.write_text(body)
@@ -236,9 +251,47 @@ class CombinedEnvelopeTests(unittest.TestCase):
     def launches(self):
         return len(self.sentinel.read_text()) if self.sentinel.exists() else 0
 
+    def provenance_config(self, *, signed, limits=None, path=None):
+        """A provenance configuration binding the launch input actually used.
+
+        The BIOS descriptor is the native launch input, so the manifest, the
+        registry and the verified path all describe the BIOS digest.
+        """
+        limits = self.limits if limits is None else limits
+        path = self.bios if path is None else path
+        digest = isolation.sha256_file(path)
+        core = "e" * 64
+        manifest = provenance.ProvenanceManifest(
+            schema=provenance.PROVENANCE_SCHEMA,
+            probe_binary_sha256=digest,
+            pinned_core_sha256=core,
+            executor_id=EXECUTOR,
+            rom_sha256=digest,
+            environment_id=ENVIRONMENT,
+            limits_digest=provenance.limits_digest(limits),
+        )
+        return {
+            "manifest": manifest,
+            "path": path,
+            "registry": {digest: "reviewed"},
+            "probe_binary_sha256": digest,
+            "pinned_core_sha256": core,
+            "approval": signed.record,
+        }
+
+    def synthetic_memfd(self, data=None):
+        """A private descriptor holding a synthetic BIOS-sized image."""
+        data = bytes(256) if data is None else data
+        descriptor = os.memfd_create(
+            "verified-input-test", getattr(os, "MFD_ALLOW_SEALING", 0))
+        os.write(descriptor, data)
+        os.lseek(descriptor, 0, os.SEEK_SET)
+        return descriptor
+
     def run_envelope(self, *, signed=None, limits=None, probe_bios=None,
                      probe_budget=None, budget_factory=None, stream=None,
-                     probe_script=None, isolation_guard=None):
+                     probe_script=None, isolation_guard=None,
+                     provenance_config=None, native_executor=None):
         limits = limits or self.limits
         probe_bios = probe_bios or self.bios
         rom_sha256 = isolation.sha256_file(probe_bios)
@@ -274,7 +327,7 @@ class CombinedEnvelopeTests(unittest.TestCase):
         )
         script = probe_script or self.probe(
             budget=probe_budget or limits.max_instructions, stream=stream)
-        native = ne.NativeObservationExecutor(ne.NativeProbeExecutor(
+        native = native_executor or ne.NativeObservationExecutor(ne.NativeProbeExecutor(
             script, probe_bios, self.cue,
             budget=probe_budget or limits.max_instructions, timeout_s=30,
         ))
@@ -283,6 +336,9 @@ class CombinedEnvelopeTests(unittest.TestCase):
             expected_original_sha256=self.bram_digest,
             expected_image_sha256=self.bram_digest,
         )
+        gates = {}
+        if provenance_config is not None:
+            gates["provenance"] = provenance_config
         environment = envelope.ExecutionEnvelope(
             policy=policy,
             authority=approval_authority,
@@ -290,6 +346,7 @@ class CombinedEnvelopeTests(unittest.TestCase):
             permit_binding=authority.PermitBindingCheck(now=self.clock),
             consume=lambda value, **bindings: ledger.consume(value, **bindings),
             clock=self.clock,
+            **gates,
         )
         return environment.run(
             binding=binding, limits=limits, state=self.entry, executor=native
@@ -301,6 +358,10 @@ class CombinedEnvelopeTests(unittest.TestCase):
             if key == "abort":
                 self.assertTrue(value is None or (
                     isinstance(value, str) and value.isupper()), "bad abort token")
+                continue
+            if key == "return_kind":
+                self.assertIn(value, ("RTS", "RTI", "UNKNOWN"),
+                              "bad return kind token")
                 continue
             self.assertIn(type(value), (bool, int),
                           "%s leaked a non-count value" % key)
@@ -335,6 +396,87 @@ class CombinedEnvelopeTests(unittest.TestCase):
         # The BRAM isolation guard left the original save image untouched.
         self.assertEqual(self.original.read_bytes(), b"0123456789")
         self.assertEqual(self.launches(), 1)
+
+    # -- R-02: the verified descriptor is the executed launch input ---------
+
+    @unittest.skipUnless(MEMFD_SEALING, "memfd sealing is unavailable")
+    def test_verified_descriptor_executes_after_the_bios_path_is_replaced(self):
+        observed = self.tmp / "observed.bin"
+        script = self.probe(read_bios_to=observed)
+        original = self.bios.read_bytes()
+        replacement = b"\x07" * 256
+
+        class SwappingNative(ne.NativeObservationExecutor):
+            verified_input_fd = None
+
+            def __call__(self, machine, charge, state, limits, permit=None,
+                         deadline=None, verified_input_fd=None):
+                type(self).verified_input_fd = verified_input_fd
+                # The provenance descriptor is already open and sealed: replace
+                # the path now. A re-open would execute the replacement.
+                self.probe.bios.write_bytes(replacement)
+                return super().__call__(
+                    machine, charge, state, limits, permit=permit,
+                    deadline=deadline, verified_input_fd=verified_input_fd)
+
+        signed = self.signed()
+        native = SwappingNative(ne.NativeProbeExecutor(
+            script, self.bios, self.cue,
+            budget=self.limits.max_instructions, timeout_s=30))
+        outcome = self.run_envelope(
+            signed=signed,
+            probe_script=script,
+            native_executor=native,
+            provenance_config=self.provenance_config(signed=signed),
+        )
+        self.assertIsNone(outcome.abort)
+        self.assertEqual(observed.read_bytes(), original)
+        self.assertNotEqual(observed.read_bytes(), replacement)
+        descriptor = SwappingNative.verified_input_fd
+        self.assertIsNotNone(descriptor)
+        # The envelope closed the descriptor when the run finished.
+        with self.assertRaises(OSError):
+            os.fstat(descriptor)
+
+    def test_preverified_descriptor_with_a_different_digest_is_refused(self):
+        descriptor = self.synthetic_memfd()
+        try:
+            executor = ne.NativeProbeExecutor(
+                self.probe(), self.bios, self.cue, budget=8, timeout_s=30)
+            with self.assertRaises(Refused) as caught:
+                executor.run(
+                    expected_rom_sha256="0" * 64,
+                    verified_input_fd=descriptor,
+                )
+            self.assertEqual(caught.exception.code, ne.ABORT_ROM_MISMATCH)
+            # Refusing never closes a caller-owned descriptor.
+            os.fstat(descriptor)
+            self.assertEqual(self.launches(), 0)
+        finally:
+            os.close(descriptor)
+
+    def test_preverified_non_synthetic_descriptor_is_refused(self):
+        descriptor = self.synthetic_memfd(b"\x01" * 256)
+        try:
+            executor = ne.NativeProbeExecutor(
+                self.probe(), self.bios, self.cue, budget=8, timeout_s=30)
+            with self.assertRaises(Refused) as caught:
+                executor.run(verified_input_fd=descriptor)
+            self.assertEqual(caught.exception.code, ne.ABORT_INPUT_NOT_SYNTHETIC)
+            os.fstat(descriptor)
+            self.assertEqual(self.launches(), 0)
+        finally:
+            os.close(descriptor)
+
+    def test_closed_preverified_descriptor_is_refused(self):
+        descriptor = self.synthetic_memfd()
+        os.close(descriptor)
+        executor = ne.NativeProbeExecutor(
+            self.probe(), self.bios, self.cue, budget=8, timeout_s=30)
+        with self.assertRaises(Refused) as caught:
+            executor.run(verified_input_fd=descriptor)
+        self.assertEqual(caught.exception.code, ne.ABORT_ROM_UNAVAILABLE)
+        self.assertEqual(self.launches(), 0)
 
     # -- negatives ----------------------------------------------------------
 

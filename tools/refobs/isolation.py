@@ -121,8 +121,13 @@ class BramIsolation:
         """``(st_dev, st_ino)`` of the pinned working image, or ``None``."""
         return self._pinned_identity
 
+    @property
+    def is_disposable_copy(self):
+        """Whether the working image is a distinct path from the original."""
+        return self._original.resolve() != self._working.resolve()
+
     def _require_disposable_copy(self):
-        if self._original.resolve() == self._working.resolve():
+        if not self.is_disposable_copy:
             raise Refused("BRAM_NOT_DISPOSABLE_COPY")
 
     def _check_original(self):

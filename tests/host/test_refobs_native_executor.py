@@ -43,11 +43,13 @@ def entry_state(**overrides):
 
 
 def cap(*, instruction_step=True, write_trace=True, return_proof=True,
+        write_attribution=False,
         max_instructions=64, max_record_bytes=ne.MAX_RECORD_BYTES):
     return ("CAP {\"schema\":\"%s\",\"instruction_step\":%s,\"write_trace\":%s,"
-            "\"return_proof\":%s,\"max_instructions\":%d,\"max_record_bytes\":%d}"
+            "\"return_proof\":%s%s,\"max_instructions\":%d,\"max_record_bytes\":%d}"
             % (ne.NATIVE_SCHEMA, str(instruction_step).lower(),
                str(write_trace).lower(), str(return_proof).lower(),
+               ",\"write_attribution\":true" if write_attribution else "",
                max_instructions, max_record_bytes))
 
 
@@ -61,21 +63,36 @@ def start(**overrides):
 
 def rec(seq, *, pc=0x3E00, sp=0xFF, sp_in=None, a=0, x=0, y=0, p=0x04, mpr=None,
         cycles=4, opcode=0xA9, rts=False, rts_target=None, mpr_changed=False,
-        writes=()):
+        writes=(), mpr_in=None, sentinel=_UNSET):
     return ("REC {\"seq\":%d,\"pc\":%d,\"sp\":%d,\"sp_in\":%d,\"a\":%d,\"x\":%d,\"y\":%d,\"p\":%d,"
-            "\"mpr\":%s,\"cycles\":%d,\"opcode\":%d,\"rts\":%s,"
-            "\"rts_target\":%s,\"mpr_changed\":%s,\"writes\":[%s]}"
-            % (seq, pc, sp, sp if sp_in is None else sp_in, a, x, y, p, mpr or MPR, cycles, opcode,
+            "\"mpr\":%s%s,\"cycles\":%d,\"opcode\":%d,\"rts\":%s,"
+            "\"rts_target\":%s,\"mpr_changed\":%s,\"writes\":[%s]%s}"
+            % (seq, pc, sp, sp if sp_in is None else sp_in, a, x, y, p, mpr or MPR,
+               "" if mpr_in is None else ',"mpr_in":%s' % mpr_in,
+               cycles, opcode,
                str(rts).lower(),
                "null" if rts_target is None else str(rts_target),
-               str(mpr_changed).lower(), ",".join(writes)))
+               str(mpr_changed).lower(), ",".join(writes),
+               "" if sentinel is _UNSET else ',"vdc_sentinel":%s' % sentinel))
 
 
-def write(addr, width=1, value=0x5A, kind="memory"):
-    return ("{\"addr\":%s,\"width\":%s,\"value\":%s,\"kind\":\"%s\"}"
+def write(addr, width=1, value=0x5A, kind="memory", bank=None, region=None,
+          origin=None):
+    extra = ""
+    if bank is not None or region is not None:
+        extra += ",\"bank\":%s,\"region\":%s" % (
+            "null" if bank is None else bank,
+            "null" if region is None else '"%s"' % region)
+    if origin is not None:
+        extra += ",\"origin\":\"%s\"" % origin
+    return ("{\"addr\":%s,\"width\":%s,\"value\":%s,\"kind\":\"%s\"%s}"
             % ("null" if addr is None else addr,
                "null" if width is None else width,
-               "null" if value is None else value, kind))
+               "null" if value is None else value, kind, extra))
+
+
+def vdc_sentinel(register, before, after):
+    return '{"register":%d,"before":%d,"after":%d}' % (register, before, after)
 
 
 def end(*, status="ok", reason="", instructions=2, cycles=8,
@@ -111,6 +128,7 @@ class ParseTests(unittest.TestCase):
         observation = run.to_observation(entry_state())
         self.assertTrue(observation.returned)
         self.assertTrue(observation.return_proven)
+        self.assertEqual(observation.return_kind, ne.RETURN_PROOF_RTS)
         self.assertIsNone(observation.abort)
         self.assertEqual(observation.instructions, 2)
         self.assertEqual(observation.ram_delta, {0x21FE: 0x07, 0x21FF: 0x3E})
@@ -171,6 +189,93 @@ class ParseTests(unittest.TestCase):
         observation = ne.parse_record_stream(text).to_observation(entry_state())
         self.assertEqual(observation.abort, ne.ABORT_VDC_WRITE)
         self.assertEqual(observation.mmio_writes, ((0x0000, 1),))
+
+    def test_pre_blocked_vdc_write_maps_to_abort_and_mmio(self):
+        # The probe refuses ST0/ST1/ST2 before execution: one zero-cycle vdc
+        # record is the pre-block FACT and the sentinel is the separate
+        # state-unchanged CONFIRMATION.
+        text = "\n".join([cap(), start(),
+                          rec(1, cycles=0, opcode=0x03,
+                              writes=[write(0x0000, value=None, kind="vdc", origin="vdc")],
+                              sentinel=vdc_sentinel(0, 0x05, 0x05)),
+                          end(status="rejected", reason=ne.REASON_VDC_WRITE_BLOCKED,
+                              instructions=1, cycles=0, return_proven=False,
+                              return_pc=None, writes=1)]) + "\n"
+        run = ne.parse_record_stream(text)
+        self.assertEqual(run.records[0].vdc_sentinel, ne.VdcSentinel(0, 0x05, 0x05))
+        self.assertTrue(run.records[0].vdc_sentinel.unchanged)
+        observation = run.to_observation(entry_state())
+        self.assertEqual(observation.abort, ne.ABORT_VDC_WRITE)
+        self.assertEqual(observation.mmio_writes, ((0x0000, 1),))
+
+    def test_pre_blocked_vdc_reason_without_sentinel_is_not_proof(self):
+        # An unreadable sentinel is absent, not a -1 that equals another -1:
+        # the reason must not claim the state is unchanged without it.
+        text = "\n".join([cap(), start(),
+                          rec(1, cycles=0, opcode=0x03,
+                              writes=[write(0x0000, value=None, kind="vdc", origin="vdc")],
+                              sentinel="null"),
+                          end(status="rejected", reason=ne.REASON_VDC_WRITE_BLOCKED,
+                              instructions=1, cycles=0, return_proven=False,
+                              return_pc=None, writes=1)]) + "\n"
+        with self.assertRaisesRegex(ne.NativeRecordError, "without a sentinel"):
+            ne.parse_record_stream(text)
+
+    def test_pre_blocked_vdc_with_changed_sentinel_is_refused(self):
+        text = "\n".join([cap(), start(),
+                          rec(1, cycles=0, opcode=0x13,
+                              writes=[write(0x0002, value=None, kind="vdc", origin="vdc")],
+                              sentinel=vdc_sentinel(0x10, 0x1234, 0x127F)),
+                          end(status="rejected", reason=ne.REASON_VDC_WRITE_BLOCKED,
+                              instructions=1, cycles=0, return_proven=False,
+                              return_pc=None, writes=1)]) + "\n"
+        with self.assertRaisesRegex(ne.NativeRecordError, "unchanged VDC state"):
+            ne.parse_record_stream(text)
+
+    def test_unmeasured_vdc_is_a_pre_block_without_confirmation(self):
+        # The opcode still was not executed, so the VDC abort stands, but the
+        # sentinel is explicitly unmeasured: no unchanged-state claim.
+        text = "\n".join([cap(), start(),
+                          rec(1, cycles=0, opcode=0x23,
+                              writes=[write(0x0003, value=None, kind="vdc", origin="vdc")],
+                              sentinel="null"),
+                          end(status="rejected", reason=ne.REASON_VDC_WRITE_UNMEASURED,
+                              instructions=1, cycles=0, return_proven=False,
+                              return_pc=None, writes=1)]) + "\n"
+        run = ne.parse_record_stream(text)
+        self.assertIsNone(run.records[0].vdc_sentinel)
+        observation = run.to_observation(entry_state())
+        self.assertEqual(observation.abort, ne.ABORT_VDC_WRITE)
+
+    def test_unmeasured_vdc_reason_with_a_sentinel_is_refused(self):
+        text = "\n".join([cap(), start(),
+                          rec(1, cycles=0, opcode=0x03,
+                              writes=[write(0x0000, value=None, kind="vdc", origin="vdc")],
+                              sentinel=vdc_sentinel(0, 0x05, 0x05)),
+                          end(status="rejected", reason=ne.REASON_VDC_WRITE_UNMEASURED,
+                              instructions=1, cycles=0, return_proven=False,
+                              return_pc=None, writes=1)]) + "\n"
+        with self.assertRaisesRegex(ne.NativeRecordError, "unmeasured VDC sentinel"):
+            ne.parse_record_stream(text)
+
+    def test_vdc_side_effect_claim_needs_a_changed_sentinel(self):
+        text = "\n".join([cap(), start(),
+                          rec(1, cycles=0, opcode=0x03,
+                              writes=[write(0x0000, value=None, kind="vdc", origin="vdc")],
+                              sentinel=vdc_sentinel(0, 0x05, 0x05)),
+                          end(status="rejected", reason=ne.REASON_VDC_SIDE_EFFECT,
+                              instructions=1, cycles=0, return_proven=False,
+                              return_pc=None, writes=1)]) + "\n"
+        with self.assertRaisesRegex(ne.NativeRecordError, "side effect"):
+            ne.parse_record_stream(text)
+
+    def test_pre_blocked_vdc_reason_without_the_record_is_refused(self):
+        text = "\n".join([cap(), start(), rec(1, cycles=0),
+                          end(status="rejected", reason=ne.REASON_VDC_WRITE_BLOCKED,
+                              instructions=1, cycles=0, return_proven=False,
+                              return_pc=None)]) + "\n"
+        with self.assertRaisesRegex(ne.NativeRecordError, "pre-blocked VDC"):
+            ne.parse_record_stream(text)
 
     def test_self_claimed_return_without_rts_is_refused(self):
         text = "\n".join([cap(), start(), rec(1, cycles=4),
@@ -299,6 +404,216 @@ class ParseTests(unittest.TestCase):
                               return_pc=None)]) + "\n"
         with self.assertRaisesRegex(ne.NativeRecordError, "nesting"):
             ne.parse_record_stream(text)
+
+
+class NativeAttributionTests(unittest.TestCase):
+    """Physical-bank, target-class and write-origin attribution (Issue #1306)."""
+
+    def single(self, writes, *, mpr=MPR, mpr_in=None, mpr_changed=False,
+               opcode=0xA9, allow=(ne.ALLOW_START, ne.ALLOW_END), **end_kwargs):
+        record = rec(1, mpr=mpr, mpr_in=mpr if mpr_in is None else mpr_in,
+                     writes=writes, mpr_changed=mpr_changed, opcode=opcode)
+        values = dict(instructions=1, cycles=4, writes=len(writes),
+                      return_proven=False, return_pc=None,
+                      allow_start=allow[0], allow_end=allow[1])
+        values.update(end_kwargs)
+        return "\n".join([cap(write_attribution=True), start(), record,
+                          end(**values)]) + "\n"
+
+    def returned(self, writes):
+        rts = rec(1, pc=0x3E15, sp=0xFF, sp_in=0xFD, rts=True, rts_target=0x3E08,
+                  opcode=0x60, mpr_in=MPR, writes=writes)
+        after = rec(2, pc=0x3E08, sp=0xFF, sp_in=0xFF, cycles=4, mpr_in=MPR)
+        return "\n".join([cap(write_attribution=True), start(), rts, after,
+                          end(instructions=2, cycles=8, writes=len(writes),
+                              return_proven=True, return_pc=0x3E08)]) + "\n"
+
+    def test_attribution_capability_requires_mpr_in(self):
+        text = "\n".join([cap(write_attribution=True), start(), rec(1),
+                          end(instructions=1, cycles=4, return_proven=False,
+                              return_pc=None)]) + "\n"
+        with self.assertRaisesRegex(ne.NativeRecordError, "mpr_in"):
+            ne.parse_record_stream(text)
+
+    def test_attribution_capability_requires_an_origin(self):
+        with self.assertRaisesRegex(ne.NativeRecordError, "origin"):
+            ne.parse_record_stream(self.single(
+                [write(0x3E50, bank=0xF8, region="wram")]))
+
+    def test_memory_write_requires_bank_and_region(self):
+        with self.assertRaisesRegex(ne.NativeRecordError, "bank"):
+            ne.parse_record_stream(self.single([write(0x3E50, origin="cpu")]))
+
+    def test_bank_and_region_are_given_together(self):
+        with self.assertRaisesRegex(ne.NativeRecordError, "together"):
+            ne.parse_record_stream(self.single(
+                [write(0x3E50, bank=0xF8, origin="cpu")]))
+
+    def test_malformed_mpr_in_is_refused(self):
+        text = "\n".join([cap(write_attribution=True), start(),
+                          rec(1, mpr_in=[0, 0xF8]),
+                          end(instructions=1, cycles=4, return_proven=False,
+                              return_pc=None)]) + "\n"
+        with self.assertRaisesRegex(ne.NativeRecordError, "MPR"):
+            ne.parse_record_stream(text)
+
+    def test_unknown_origin_vocabulary_is_refused(self):
+        with self.assertRaisesRegex(ne.NativeRecordError, "origin"):
+            ne.parse_record_stream(self.single(
+                [write(0x3E50, bank=0xF8, region="wram", origin="dma")]))
+
+    def test_stack_write_is_classified_stack(self):
+        run = ne.parse_record_stream(self.returned(
+            [write(0x21FE, value=0x07, bank=0xF8, region="wram", origin="cpu")]))
+        (item,) = run.attributions()
+        self.assertEqual((item.bank, item.region, item.target, item.origin),
+                         (0xF8, "wram", "stack", "cpu"))
+        self.assertIsNone(run.to_observation(entry_state()).abort)
+
+    def test_zero_page_and_work_ram_are_distinguished(self):
+        run = ne.parse_record_stream(self.single([
+            write(0x2010, value=0x01, bank=0xF8, region="wram", origin="cpu"),
+            write(0x3E50, value=0x02, bank=0xF8, region="wram", origin="cpu")],
+            mpr=[0xF8, 0xF8, 0, 0, 0, 0, 0, 0]))
+        self.assertEqual([item.target for item in run.attributions()],
+                         ["zero_page", "ram"])
+
+    def test_huc6280_zero_page_is_the_page_one_window(self):
+        # The CPU's zero page is $2000-$20FF (page 1 when MPR1 maps work RAM),
+        # not the $0000-$00FF window at the bottom of the logical space.
+        run = ne.parse_record_stream(self.single([
+            write(0x2000, value=0x01, bank=0xF8, region="wram", origin="cpu"),
+            write(0x2010, value=0x02, bank=0xF8, region="wram", origin="cpu"),
+            write(0x20FF, value=0x03, bank=0xF8, region="wram", origin="cpu")],
+            mpr=[0xF8, 0xF8, 0, 0, 0, 0, 0, 0]))
+        self.assertEqual([item.target for item in run.attributions()],
+                         ["zero_page", "zero_page", "zero_page"])
+
+    def test_mpr0_window_is_work_ram_not_zero_page(self):
+        # $0000-$1FFF is whatever MPR0 maps, never the HuC6280 zero page.
+        run = ne.parse_record_stream(self.single([
+            write(0x0000, value=0x01, bank=0xF8, region="wram", origin="cpu"),
+            write(0x00FF, value=0x02, bank=0xF8, region="wram", origin="cpu"),
+            write(0x1FFF, value=0x03, bank=0xF8, region="wram", origin="cpu")],
+            mpr=[0xF8, 0xF8, 0, 0, 0, 0, 0, 0],
+            allow=(0x0000, ne.ALLOW_END)))
+        self.assertEqual([item.target for item in run.attributions()],
+                         ["ram", "ram", "ram"])
+
+    def test_page_one_classification_boundaries(self):
+        cases = ((0x2000, "zero_page"), (0x20FF, "zero_page"),
+                 (0x2100, "stack"), (0x21FF, "stack"),
+                 (0x2200, "ram"), (0x3FFF, "ram"))
+        run = ne.parse_record_stream(self.single(
+            [write(addr, value=0x01, bank=0xF8, region="wram", origin="cpu")
+             for addr, _target in cases]))
+        self.assertEqual([item.target for item in run.attributions()],
+                         [target for _addr, target in cases])
+
+    def test_zero_page_bank_disagreeing_with_mpr_is_a_record_error(self):
+        with self.assertRaisesRegex(ne.NativeRecordError, "bank disagrees"):
+            ne.parse_record_stream(self.single(
+                [write(0x2000, bank=0xF7, region="backup_ram", origin="cpu")],
+                mpr=[0xF8, 0xF8, 0, 0, 0, 0, 0, 0])).to_observation(entry_state())
+
+    def test_zero_page_write_on_a_changed_page_is_refused(self):
+        text = "\n".join([
+            cap(), start(),
+            rec(1, mpr=[0xF8, 0x00, 0, 0, 0, 0, 0, 0],
+                mpr_in=[0xF8, 0xF8, 0, 0, 0, 0, 0, 0],
+                writes=[write(0x2000, value=0x11)]),
+            end(instructions=1, cycles=4, writes=1, return_proven=False,
+                return_pc=None)]) + "\n"
+        run = ne.parse_record_stream(text)
+        self.assertEqual(run.attributions()[0].target, "ambiguous")
+        self.assertEqual(run.to_observation(entry_state()).abort,
+                         ne.ABORT_MPR_CHANGED)
+
+    def test_interrupt_origin_is_accepted_on_the_stack(self):
+        run = ne.parse_record_stream(self.returned(
+            [write(0x21FE, value=0x07, bank=0xF8, region="wram",
+                   origin="interrupt")]))
+        (item,) = run.attributions()
+        self.assertEqual((item.target, item.origin), ("stack", "interrupt"))
+        self.assertIsNone(run.to_observation(entry_state()).abort)
+
+    def test_unknown_origin_is_refused(self):
+        observation = ne.parse_record_stream(self.single(
+            [write(0x3E50, bank=0xF8, region="wram", origin="unknown")]
+        )).to_observation(entry_state())
+        self.assertEqual(observation.abort, ne.ABORT_WRITE_UNATTRIBUTED)
+
+    def test_block_origin_memory_write_is_refused(self):
+        observation = ne.parse_record_stream(self.single(
+            [write(0x3E50, bank=0xF8, region="wram", origin="block")],
+            opcode=0x73)).to_observation(entry_state())
+        self.assertEqual(observation.abort, ne.ABORT_BLOCK_TRANSFER)
+
+    def test_vdc_origin_is_refused_as_vdc(self):
+        observation = ne.parse_record_stream(self.single(
+            [write(0x0000, value=None, kind="vdc", origin="vdc")]
+        )).to_observation(entry_state())
+        self.assertEqual(observation.abort, ne.ABORT_VDC_WRITE)
+
+    def test_hardware_region_is_refused_as_hardware_page(self):
+        text = self.single(
+            [write(0x3E50, bank=0xFF, region="hardware", origin="cpu")],
+            mpr=[0x00, 0xFF, 0, 0, 0, 0, 0, 0], mpr_changed=True,
+            hardware_page_reachable=True)
+        run = ne.parse_record_stream(text)
+        self.assertEqual(run.attributions()[0].target, "hardware_page")
+        self.assertEqual(run.to_observation(entry_state()).abort,
+                         ne.ABORT_HARDWARE_PAGE)
+
+    def test_unmapped_region_is_refused(self):
+        # mpr_changed is off only to isolate the write classifier from the
+        # earlier MPR_CHANGED rule (which this mapping change would also hit).
+        text = self.single(
+            [write(0x3E50, bank=0x88, region="unused", origin="cpu")],
+            mpr=[0x00, 0x88, 0, 0, 0, 0, 0, 0])
+        run = ne.parse_record_stream(text)
+        self.assertEqual(run.attributions()[0].target, "unmapped")
+        self.assertEqual(run.to_observation(entry_state()).abort,
+                         ne.ABORT_WRITE_UNATTRIBUTED)
+
+    def test_backup_ram_region_is_refused(self):
+        text = self.single(
+            [write(0x3E50, bank=0xF7, region="backup_ram", origin="cpu")],
+            mpr=[0x00, 0xF7, 0, 0, 0, 0, 0, 0], mpr_changed=True)
+        self.assertEqual(ne.parse_record_stream(text).to_observation(
+            entry_state()).abort, ne.ABORT_BRAM_UNGUARDED)
+
+    def test_bank_disagreeing_with_mpr_is_a_record_error(self):
+        with self.assertRaisesRegex(ne.NativeRecordError, "bank disagrees"):
+            ne.parse_record_stream(self.single(
+                [write(0x3E50, bank=0xF7, region="backup_ram", origin="cpu")]
+            )).to_observation(entry_state())
+
+    def test_changed_page_is_refused_even_without_the_mpr_changed_flag(self):
+        text = "\n".join([
+            cap(), start(),
+            rec(1, mpr=[0x00, 0x00, 0, 0, 0, 0, 0, 0],
+                mpr_in=[0x00, 0xF8, 0, 0, 0, 0, 0, 0],
+                writes=[write(0x3E50, value=0x11)]),
+            end(instructions=1, cycles=4, writes=1, return_proven=False,
+                return_pc=None)]) + "\n"
+        observation = ne.parse_record_stream(text).to_observation(entry_state())
+        self.assertEqual(observation.abort, ne.ABORT_MPR_CHANGED)
+
+    def test_mpr_in_with_the_hardware_page_is_a_hardware_refusal(self):
+        text = "\n".join([
+            cap(), start(),
+            rec(1, mpr=[0x00, 0xF8, 0, 0, 0, 0, 0, 0],
+                mpr_in=[0x00, 0xFF, 0, 0, 0, 0, 0, 0]),
+            end(instructions=1, cycles=4, return_proven=False, return_pc=None)]) + "\n"
+        observation = ne.parse_record_stream(text).to_observation(entry_state())
+        self.assertEqual(observation.abort, ne.ABORT_HARDWARE_PAGE)
+
+    def test_legacy_stream_keeps_the_previous_resolution(self):
+        # Without attribution fields the adapter still resolves the bank from
+        # the post-instruction MPR, exactly as before this change.
+        run = ne.parse_record_stream(returned_stream())
+        self.assertEqual([item.target for item in run.attributions()], ["ram", "ram"])
 
 
 class ChildTests(unittest.TestCase):
@@ -546,6 +861,7 @@ class NativeBudgetBoundaryTests(unittest.TestCase):
         observation = run.to_observation(entry_state())
         self.assertEqual(observation.abort, ne.ABORT_RETURN_NOT_PROVEN)
         self.assertFalse(observation.returned)
+        self.assertIsNone(observation.return_kind)
 
 
 class NativeEnvelopeTests(unittest.TestCase):
@@ -1332,6 +1648,49 @@ class NativeLaunchBoundaryTests(unittest.TestCase):
             executor.run()
         self.assert_reaped(self.pid())
 
+    def test_group_is_signalled_while_the_leader_is_still_unreaped(self):
+        # Mutant discriminator for the ownership order: the group kill must
+        # happen while the leader is still unreaped (returncode is None), so
+        # its PID/PGID stay reserved. In this timeout case the leader is a live
+        # child, not a zombie; the reservation argument is the same.
+        executor = self.executor(script=self.child_script(sleep=5.0),
+                                 timeout_s=0.05)
+        real_popen = ne.subprocess.Popen
+        real_killpg = os.killpg
+        processes = []
+        group_calls = []
+
+        def capture(*args, **kwargs):
+            process = real_popen(*args, **kwargs)
+            processes.append(process)
+            return process
+
+        def record_killpg(pgid, sig):
+            if sig == signal.SIGKILL:
+                group_calls.append((pgid, processes[-1].returncode))
+            return real_killpg(pgid, sig)
+
+        with mock.patch.object(ne.subprocess, "Popen", side_effect=capture), \
+                mock.patch.object(ne.os, "killpg", side_effect=record_killpg):
+            with self.assertRaises(ne.NativeProbeTimeout):
+                executor.run()
+        self.assertTrue(group_calls)
+        # A reaped-then-signalled mutant would record an int here.
+        self.assertEqual([returncode for _, returncode in group_calls], [None])
+        self.assert_reaped(self.pid())
+
+    def test_lost_ownership_before_signal_never_kills_the_group(self):
+        # ECHILD from waitid(WNOWAIT) means the leader was reaped elsewhere:
+        # the numeric PGID is no longer reserved, so no signal may be sent.
+        executor = self.executor()
+        process = mock.Mock(pid=0x7FFFFFF0, returncode=None)
+        with mock.patch.object(ne.os, "waitid", side_effect=ChildProcessError), \
+                mock.patch.object(ne.os, "killpg") as killpg:
+            with self.assertRaises(ne.NativeProbeError) as caught:
+                executor._stop_and_reap(process)
+        self.assertIn("ownership lost", str(caught.exception))
+        killpg.assert_not_called()
+
     def test_cleanup_failure_is_fail_closed(self):
         executor = self.executor(script=self.child_script(sleep=0.0))
         with mock.patch.object(executor, "_await_group_gone", return_value=False):
@@ -1351,13 +1710,21 @@ class NativeLaunchBoundaryTests(unittest.TestCase):
         # Mutant: if _finalize_process swallowed its error, the specific
         # cleanup refusal asserted above would be absent.
         executor = self.executor(script=self.child_script(sleep=0.0))
-        with mock.patch.object(executor, "_await_group_gone", return_value=False), \
+        spawned = []
+        real_popen = ne.subprocess.Popen
+
+        def spawn(*args, **kwargs):
+            process = real_popen(*args, **kwargs)
+            spawned.append(process)
+            return process
+
+        with mock.patch.object(ne.subprocess, "Popen", side_effect=spawn), \
+                mock.patch.object(executor, "_await_group_gone", return_value=False), \
                 mock.patch.object(executor, "_finalize_process", return_value=None):
             with self.assertRaises(ne.NativeProbeError) as caught:
                 executor.run()
         self.assertNotIn("probe cleanup failed", str(caught.exception))
-        self.wait_for_pid()
-        self.force_cleanup(self.pid())
+        self.reap_spawned(spawned)
 
     def test_expired_deadline_refuses_before_launch(self):
         executor = self.executor()
@@ -1408,30 +1775,65 @@ class NativeLaunchBoundaryTests(unittest.TestCase):
         except OSError:
             pass
 
+    def reap_spawned(self, processes):
+        """Kill and reap through the Popen objects themselves.
+
+        A bare ``waitpid`` reaps the OS child but leaves the Popen's
+        ``returncode`` unset, so collecting it later emits a ResourceWarning
+        that can pollute an unrelated test's captured stderr.
+        """
+        for process in processes:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            try:
+                process.wait(timeout=5)
+            except ne.subprocess.TimeoutExpired:
+                pass
+
     def test_cleanup_failure_during_timeout_is_not_a_clean_timeout(self):
         executor = self.executor(script=self.child_script(sleep=5.0),
                                  timeout_s=0.05)
         cleanup_error = ne.NativeProbeError("injected unreaped child")
-        with mock.patch.object(executor, "_finalize_process",
-                               return_value=cleanup_error):
+        spawned = []
+        real_popen = ne.subprocess.Popen
+
+        def spawn(*args, **kwargs):
+            process = real_popen(*args, **kwargs)
+            spawned.append(process)
+            return process
+
+        with mock.patch.object(ne.subprocess, "Popen", side_effect=spawn), \
+                mock.patch.object(executor, "_finalize_process",
+                                  return_value=cleanup_error):
             with self.assertRaises(ne.NativeProbeError) as caught:
                 executor.run()
         # A NativeProbeTimeout here would hide the leak.
         self.assertNotIsInstance(caught.exception, ne.NativeProbeTimeout)
-        self.wait_for_pid()
-        self.force_cleanup(self.pid())
+        self.reap_spawned(spawned)
 
     def test_surviving_group_is_not_a_clean_timeout(self):
         executor = self.executor(script=self.child_script(sleep=5.0),
                                  timeout_s=0.05)
-        with mock.patch.object(executor, "_await_group_gone",
-                               return_value=False):
+        spawned = []
+        real_popen = ne.subprocess.Popen
+
+        def spawn(*args, **kwargs):
+            process = real_popen(*args, **kwargs)
+            spawned.append(process)
+            return process
+
+        with mock.patch.object(ne.subprocess, "Popen", side_effect=spawn), \
+                mock.patch.object(executor, "_await_group_gone",
+                                  return_value=False):
             with self.assertRaises(ne.NativeProbeError) as caught:
                 executor.run()
         self.assertNotIsInstance(caught.exception, ne.NativeProbeTimeout)
         self.assertNotIn("done", self.sentinel.read_text())
-        if self.pid_file.exists():
-            self.assert_reaped(self.pid())
+        # The injected failure deliberately leaves the group unconfirmed, so
+        # this test must reap it through the Popen object itself.
+        self.reap_spawned(spawned)
 
     def test_no_preexec_fn_and_deadline_environment(self):
         executor = self.executor(script=self.child_script(sleep=0.0))
@@ -1785,3 +2187,245 @@ class NativeBramPreconditionTests(unittest.TestCase):
         self.assertIsNotNone(missing_runner.abort)
         self.assertIsNotNone(missing_envelope.abort)
         self.assertEqual(self.launches(), 0)
+
+
+# -- interrupt-return and block-transfer additions (Issue #1306) -------------
+# Helpers are new names: the existing stream builders above stay unchanged so
+# their streams still exercise the older record format without the new keys.
+
+def rec_extended(seq, *, extra=(), **kwargs):
+    """A REC line with additional fields appended to the base record."""
+    line = rec(seq, **kwargs)
+    fields = ",".join(extra)
+    return line[:-1] + ("," + fields if fields else "") + "}"
+
+
+def rti_record(seq, *, target, popped_p=0x04, **kwargs):
+    return rec_extended(
+        seq,
+        extra=('"rti":true', '"rti_target":%d' % target,
+               '"p_popped":%d' % popped_p),
+        opcode=0x40, **kwargs)
+
+
+def irq_record(seq, *, pc, pc_to, vector=0xFFF8, sp_in=0xFF, sp=0xFC,
+               p_in=0x00, p=0x04, p_pushed=0x00, **kwargs):
+    irq = ('{"vector":%s,"pc":%d,"pc_to":%d,"sp_in":%d,"sp":%d,'
+           '"p_in":%d,"p":%d,"p_pushed":%d}'
+           % ("null" if vector is None else vector, pc, pc_to, sp_in, sp,
+              p_in, p, p_pushed))
+    return rec_extended(seq, extra=('"irq":' + irq,), sp_in=sp_in, sp=sp,
+                        p=p, **kwargs)
+
+
+class NativeRtiTests(unittest.TestCase):
+    """RTI is proven only with the same corroboration as RTS."""
+
+    def stream(self, rti, after, *, end_kwargs=None, start_sp=0xFF):
+        values = dict(instructions=2, cycles=8, return_proven=True,
+                      return_pc=0x3E50)
+        values.update(end_kwargs or {})
+        return "\n".join([
+            cap(), start(sp=start_sp), rti, after, end(**values),
+        ]) + "\n"
+
+    def valid_stream(self):
+        return self.stream(
+            rti_record(1, target=0x3E50, sp_in=0xFC, sp=0xFF),
+            rec(2, pc=0x3E50, sp_in=0xFF, cycles=4))
+
+    def test_valid_rti_is_proven_and_exits(self):
+        run = ne.parse_record_stream(self.valid_stream())
+        self.assertEqual(run.return_proof_kind, ne.RETURN_PROOF_RTI)
+        observation = run.to_observation(entry_state())
+        self.assertIsNone(observation.abort)
+        self.assertTrue(observation.returned)
+        self.assertTrue(observation.return_proven)
+        self.assertEqual(observation.return_kind, ne.RETURN_PROOF_RTI)
+        self.assertEqual(observation.exit.sp, 0xFF)
+        self.assertEqual(observation.exit.p, 0x04)
+
+    def test_rti_must_pop_three_bytes(self):
+        text = self.stream(
+            rti_record(1, target=0x3E50, sp_in=0xFC, sp=0xFE),
+            rec(2, pc=0x3E50, sp_in=0xFE, cycles=4))
+        with self.assertRaisesRegex(ne.NativeRecordError, "pop 3 bytes"):
+            ne.parse_record_stream(text).to_observation(entry_state())
+
+    def test_rti_target_must_be_followed(self):
+        text = self.stream(
+            rti_record(1, target=0x3E50, sp_in=0xFC, sp=0xFF),
+            rec(2, pc=0x3E51, sp_in=0xFF, cycles=4))
+        with self.assertRaisesRegex(ne.NativeRecordError, "next PC"):
+            ne.parse_record_stream(text).to_observation(entry_state())
+
+    def test_rti_must_restore_the_entry_stack(self):
+        text = self.stream(
+            rti_record(1, target=0x3E50, sp_in=0xFC, sp=0xFF),
+            rec(2, pc=0x3E50, sp_in=0xFF, cycles=4), start_sp=0xFE)
+        with self.assertRaisesRegex(ne.NativeRecordError, "restore the entry stack"):
+            ne.parse_record_stream(text).to_observation(entry_state(sp=0xFE))
+
+    def test_rti_without_target_is_refused(self):
+        line = rec_extended(1, extra=('"rti":true', '"p_popped":4'), opcode=0x40)
+        text = "\n".join([cap(), start(), line,
+                          end(instructions=1, cycles=4, return_proven=False,
+                              return_pc=None)]) + "\n"
+        with self.assertRaisesRegex(ne.NativeRecordError, "needs a target"):
+            ne.parse_record_stream(text)
+
+    def test_rti_flag_must_match_the_opcode(self):
+        line = rec_extended(1, extra=('"rti":true', '"rti_target":16192',
+                                      '"p_popped":4'), opcode=0xA9)
+        text = "\n".join([cap(), start(), line,
+                          end(instructions=1, cycles=4, return_proven=False,
+                              return_pc=None)]) + "\n"
+        with self.assertRaisesRegex(ne.NativeRecordError, "rti flag"):
+            ne.parse_record_stream(text)
+
+    def test_two_return_instructions_are_ambiguous(self):
+        rts = rec(1, pc=0x3E10, sp=0xFF, sp_in=0xFD, rts=True,
+                  rts_target=0x3E50, opcode=0x60)
+        rti = rti_record(2, pc=0x3E20, target=0x3E50, sp_in=0xFC, sp=0xFF)
+        after = rec(3, pc=0x3E50, sp_in=0xFF, cycles=4)
+        text = "\n".join([cap(), start(), rts, rti, after,
+                          end(instructions=3, cycles=12, return_proven=True,
+                              return_pc=0x3E50)]) + "\n"
+        run = ne.parse_record_stream(text)
+        self.assertEqual(run.return_proof_kind, ne.RETURN_PROOF_UNKNOWN)
+        with self.assertRaisesRegex(ne.NativeRecordError, "exactly one return"):
+            run.to_observation(entry_state())
+
+
+class NativeIrqEntryTests(unittest.TestCase):
+    """An IRQ entry is captured and must be matched by a proven RTI."""
+
+    def stream(self, irq, rti, after, *, end_kwargs=None):
+        values = dict(instructions=3, cycles=12, return_proven=True,
+                      return_pc=0x3E02)
+        values.update(end_kwargs or {})
+        return "\n".join([
+            cap(), start(), irq, rti, after, end(**values),
+        ]) + "\n"
+
+    def matched_stream(self):
+        return self.stream(
+            irq_record(1, pc=0x3E02, pc_to=0x3E80, vector=0xFFF8,
+                       sp_in=0xFF, sp=0xFC, p_in=0x00, p=0x04),
+            rti_record(2, pc=0x3E80, target=0x3E02, sp_in=0xFC, sp=0xFF),
+            rec(3, pc=0x3E02, sp_in=0xFF, cycles=4))
+
+    def test_irq_entry_matched_by_rti_is_proven(self):
+        run = ne.parse_record_stream(self.matched_stream())
+        self.assertEqual(run.return_proof_kind, ne.RETURN_PROOF_RTI)
+        observation = run.to_observation(entry_state())
+        self.assertIsNone(observation.abort)
+        self.assertTrue(observation.return_proven)
+        self.assertTrue(observation.returned)
+        self.assertEqual(observation.return_kind, ne.RETURN_PROOF_RTI)
+
+    def test_irq_entry_without_return_is_refused(self):
+        irq = irq_record(1, pc=0x3E02, pc_to=0x3E80, sp_in=0xFF, sp=0xFC)
+        after = rec(2, pc=0x3E80, sp_in=0xFC, cycles=4)
+        text = "\n".join([cap(), start(), irq, after,
+                          end(instructions=2, cycles=8, return_proven=False,
+                              return_pc=None)]) + "\n"
+        run = ne.parse_record_stream(text)
+        self.assertEqual(run.return_proof_kind, ne.RETURN_PROOF_UNKNOWN)
+        observation = run.to_observation(entry_state())
+        self.assertEqual(observation.abort, ne.ABORT_RETURN_NOT_PROVEN)
+        self.assertFalse(observation.return_proven)
+        self.assertIsNone(observation.exit)
+
+    def test_irq_entry_matched_by_rts_is_refused(self):
+        irq = irq_record(1, pc=0x3E02, pc_to=0x3E80, sp_in=0xFF, sp=0xFC)
+        rts = rec(2, pc=0x3E80, sp=0xFF, sp_in=0xFD, rts=True,
+                  rts_target=0x3E02, opcode=0x60)
+        after = rec(3, pc=0x3E02, sp_in=0xFF, cycles=4)
+        text = "\n".join([cap(), start(), irq, rts, after,
+                          end(instructions=3, cycles=12, return_proven=True,
+                              return_pc=0x3E02)]) + "\n"
+        with self.assertRaisesRegex(ne.NativeRecordError, "without an RTI"):
+            ne.parse_record_stream(text).to_observation(entry_state())
+
+    def test_rti_must_return_to_the_interrupted_pc(self):
+        text = self.stream(
+            irq_record(1, pc=0x3E02, pc_to=0x3E80, sp_in=0xFF, sp=0xFC),
+            rti_record(2, pc=0x3E80, target=0x3E03, sp_in=0xFC, sp=0xFF),
+            rec(3, pc=0x3E03, sp_in=0xFF, cycles=4),
+            end_kwargs=dict(return_pc=0x3E03))
+        with self.assertRaisesRegex(ne.NativeRecordError, "interrupted PC"):
+            ne.parse_record_stream(text).to_observation(entry_state())
+
+    def test_handler_must_be_entered_at_the_vector_target(self):
+        text = self.stream(
+            irq_record(1, pc=0x3E02, pc_to=0x3E80, sp_in=0xFF, sp=0xFC),
+            rti_record(2, pc=0x3E81, target=0x3E02, sp_in=0xFC, sp=0xFF),
+            rec(3, pc=0x3E02, sp_in=0xFF, cycles=4))
+        with self.assertRaisesRegex(ne.NativeRecordError, "vector handler entry"):
+            ne.parse_record_stream(text).to_observation(entry_state())
+
+    def test_multiple_irq_entries_are_refused(self):
+        first = irq_record(1, pc=0x3E02, pc_to=0x3E80, sp_in=0xFF, sp=0xFC)
+        second = irq_record(2, pc=0x3E02, pc_to=0x3E80, sp_in=0xFF, sp=0xFC,
+                            p_in=0x04, p=0x04)
+        rti = rti_record(3, pc=0x3E80, target=0x3E02, sp_in=0xFC, sp=0xFF)
+        after = rec(4, pc=0x3E02, sp_in=0xFF, cycles=4)
+        text = "\n".join([cap(), start(), first, second, rti, after,
+                          end(instructions=4, cycles=16, return_proven=True,
+                              return_pc=0x3E02)]) + "\n"
+        with self.assertRaisesRegex(ne.NativeRecordError, "exactly one interrupt"):
+            ne.parse_record_stream(text).to_observation(entry_state())
+
+    def test_irq_frame_must_be_three_bytes(self):
+        line = irq_record(1, pc=0x3E02, pc_to=0x3E80, sp_in=0xFF, sp=0xFD)
+        text = "\n".join([cap(), start(), line,
+                          end(instructions=1, cycles=4, return_proven=False,
+                              return_pc=None)]) + "\n"
+        with self.assertRaisesRegex(ne.NativeRecordError, "push three bytes"):
+            ne.parse_record_stream(text)
+
+
+class NativeBlockTransferTests(unittest.TestCase):
+    """Every block opcode stays attributed as block and refused."""
+
+    OPCODES = (0x73, 0xC3, 0xD3, 0xE3, 0xF3)  # TII/TDD/TIN/TIA/TAI
+
+    def observation(self, opcode, addr, width):
+        text = "\n".join([
+            cap(), start(),
+            rec(1, cycles=4, opcode=opcode,
+                writes=[write(addr, width=width, value=None, kind="block")]),
+            end(status="rejected", reason="write_outside_allowlist",
+                instructions=1, cycles=4, return_proven=False,
+                return_pc=None, writes=1),
+        ]) + "\n"
+        return ne.parse_record_stream(text).to_observation(entry_state())
+
+    def test_every_block_opcode_is_attributed_and_refused(self):
+        for opcode in self.OPCODES:
+            for addr, width in ((0x3E50, 1), (0x3E50, 2), (0x3E50, 8),
+                                (0x1802, 1), (0x5000, 1)):
+                with self.subTest(opcode=opcode, addr=addr, width=width):
+                    observation = self.observation(opcode, addr, width)
+                    self.assertEqual(observation.abort,
+                                     ne.ABORT_BLOCK_TRANSFER)
+                    self.assertFalse(observation.returned)
+
+    def test_block_with_unknown_operand_is_still_block(self):
+        text = "\n".join([
+            cap(), start(),
+            rec(1, cycles=4, opcode=0x73,
+                writes=[write(None, width=None, value=None, kind="block")]),
+            end(status="rejected", reason="write_outside_allowlist",
+                instructions=1, cycles=4, return_proven=False,
+                return_pc=None, writes=1),
+        ]) + "\n"
+        observation = ne.parse_record_stream(text).to_observation(entry_state())
+        self.assertEqual(observation.abort, ne.ABORT_BLOCK_TRANSFER)
+
+    def test_block_to_a_forbidden_region_is_refused(self):
+        # $1802 is always refused by the MMIO policy; the block refusal comes
+        # first because the transfer is not attributable to one store.
+        observation = self.observation(0x73, 0x1802, 1)
+        self.assertEqual(observation.abort, ne.ABORT_BLOCK_TRANSFER)

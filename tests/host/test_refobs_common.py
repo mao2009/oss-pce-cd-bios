@@ -955,6 +955,25 @@ class RunnerTests(unittest.TestCase):
         self.assertTrue(outcome.returned)
         self.assertTrue(outcome.return_proven)
 
+    def test_return_kind_is_reported_and_cleared_on_abort(self):
+        outcome, _, _ = self.run_once(
+            lambda state, limits: observation(
+                returned=True, return_proven=True, return_kind="RTI"
+            )
+        )
+        self.assertIsNone(outcome.abort)
+        self.assertEqual(outcome.report["return_kind"], "RTI")
+        aborted, _, _ = self.run_once(
+            lambda state, limits: observation(
+                returned=True,
+                return_proven=True,
+                return_kind="RTI",
+                abort="MMIO_FORBIDDEN",
+            )
+        )
+        self.assertIsNotNone(aborted.abort)
+        self.assertEqual(aborted.report["return_kind"], "UNKNOWN")
+
     def test_return_proven_without_correlation_aborts(self):
         outcome, _, _ = self.run_once(
             lambda state, limits: observation(returned=False, return_proven=True)
@@ -1505,6 +1524,21 @@ class SanitizerTests(unittest.TestCase):
         self.assertEqual(report["ram_delta_bytes"], 2)
         self.assertEqual(report["bram_delta_bytes"], 1)
         self.assertNotIn(0xAA, report.values())
+        self.assertEqual(report["return_kind"], "UNKNOWN")
+
+    def test_return_kind_is_fixed_and_never_survives_an_abort(self):
+        rts = observation(returned=True, return_proven=True, return_kind="RTS")
+        rti = observation(returned=True, return_proven=True, return_kind="RTI")
+        self.assertEqual(sanitize.sanitize(rts)["return_kind"], "RTS")
+        self.assertEqual(sanitize.sanitize(rti)["return_kind"], "RTI")
+        # An unproven or aborted return never keeps a success kind.
+        unproven = observation(returned=True, return_proven=False, return_kind="RTS")
+        self.assertEqual(sanitize.sanitize(unproven)["return_kind"], "UNKNOWN")
+        aborted = observation(
+            returned=True, return_proven=True, return_kind="RTS", abort="MMIO_FORBIDDEN"
+        )
+        self.assertEqual(sanitize.sanitize(aborted)["return_kind"], "UNKNOWN")
+        self.assertEqual(sanitize.sanitize(None)["return_kind"], "UNKNOWN")
 
     def test_missing_observation_and_bad_code_are_generic(self):
         report = sanitize.sanitize(None)

@@ -17,9 +17,20 @@ Design rules:
   set. Unknown keys, duplicate JSON keys, wrong types (``bool`` is never an
   ``int``), out-of-range values and non-contiguous sequence numbers are refused.
 - **No self-claimed success.** A ``return_proven`` claim is accepted only when
-  the record stream corroborates it: exactly one executed RTS record, a
-  following record at the stack-derived target with the expected stack pointer,
-  and an END record agreeing on that target. ``returned`` stays correlation.
+  the record stream corroborates it: exactly one executed return instruction
+  (RTS or RTI), a following record at the stack-derived target with the
+  expected stack pointer, and an END record agreeing on that target. An IRQ
+  entry is captured explicitly and must be matched by a corroborated RTI;
+  an unmatched entry is never success. ``returned`` stays correlation.
+- **Attribution, not assumption.** When the probe advertises
+  ``write_attribution``, every write carries the physical bank and region
+  resolved against the MPR mapping in force during the instruction (the
+  before/after snapshots must agree for that page) and an origin (``cpu``,
+  ``interrupt``, ``block``, ``vdc`` or ``unknown``). The target is classified
+  as stack / zero page / work RAM / hardware page / backup RAM / unmapped /
+  non-RAM. Only stack, zero page and work RAM are accepted; an unresolved or
+  ambiguous destination and an unknown origin are refused, never treated as
+  normal RAM.
 - **Bounded.** The probe enforces its own instruction budget and output cap; the
   adapter re-checks both and refuses truncated or over-budget output instead of
   returning a partial observation.
@@ -56,6 +67,12 @@ MAX_INSTRUCTIONS = 100000
 MAX_RECORD_BYTES = 4 * 1024 * 1024
 MAX_WRITES_PER_RECORD = 4096
 MAX_REASON = 64
+# The probe reports CPU logical addresses: it indexes the eight 8 KiB CPU
+# pages and resolves bank = record.mpr[addr >> 13]. On the HuC6280 work RAM
+# is mapped at $2000-$3FFF, so zero page is $2000-$20FF and the stack page is
+# $2100-$21FF. $0000-$1FFF is whatever MPR0 maps, never the zero page.
+ZERO_PAGE_BASE = 0x2000
+ZERO_PAGE_TOP = ZERO_PAGE_BASE + 0xFF
 # The probe's S register is the low byte of the page-1 stack address. The
 # contract's EntryState.sp is the effective 16-bit address (preflight.py).
 STACK_BASE = 0x2100
@@ -72,6 +89,14 @@ ABORT_WRITE_UNATTRIBUTED = "WRITE_UNATTRIBUTED"
 ABORT_BLOCK_TRANSFER = "BLOCK_TRANSFER_UNGUARDED"
 ABORT_RETURN_NOT_PROVEN = "RETURN_NOT_PROVEN"
 ABORT_CAPABILITY = "CAPABILITY_UNAVAILABLE"
+# END reasons the probe uses for an ST0/ST1/ST2 opcode refused before
+# execution. ``blocked`` carries the sentinel CONFIRMATION that the targeted
+# VDC state is unchanged; ``unmeasured`` is the same pre-block FACT with no
+# readable sentinel, so it is never proof of unchanged state. The adapter
+# corroborates each against the record stream.
+REASON_VDC_WRITE_BLOCKED = "vdc_write_blocked"
+REASON_VDC_WRITE_UNMEASURED = "vdc_write_blocked_unmeasured"
+REASON_VDC_SIDE_EFFECT = "vdc_side_effect_observed"
 # Boundary codes added when the adapter is connected to the safety envelope.
 ABORT_BRAM_UNGUARDED = "NATIVE_BRAM_UNGUARDED"
 ABORT_BUDGET_INVALID = "NATIVE_BUDGET_INVALID"
@@ -106,11 +131,11 @@ SUPPORTED_ENTRY_P = 0x04
 # ITIMER_REAL after normalizing the inherited SIGALRM disposition.
 DEADLINE_ENV = "REFORS_DEADLINE_NS"
 
-# Return-instruction evidence. Only an executed RTS is proven; RTI and
-# IRQ/NMI entry stay UNKNOWN and are refused by the return-proof check.
+# Return-instruction evidence. RTS and RTI are provable; an IRQ entry without
+# a matching, corroborated RTI stays UNKNOWN and is refused.
 RETURN_PROOF_RTS = "RTS"
+RETURN_PROOF_RTI = "RTI"
 RETURN_PROOF_UNKNOWN = "UNKNOWN"
-UNPROVEN_RETURN_OPCODES = frozenset({0x40})  # RTI
 
 # The probe's documented terminal exit codes (native_executor_probe.cpp): 6
 # after an END with status ``budget_exhausted``, 7 after ``output_cap``. Any
@@ -142,13 +167,29 @@ def _restore_sigalrm(previous):
 
 
 _WRITE_KINDS = frozenset({"memory", "attempted", "unattributed", "vdc", "block"})
+# Physical-bank regions the probe can name (Memory::GetBankType in the pinned
+# core). They are evidence from the child, so the adapter cross-checks them
+# against the MPR-resolved bank where that is structurally knowable.
+_REGIONS = frozenset({"rom", "bios", "card_ram", "backup_ram", "wram",
+                      "cdrom_ram", "hardware", "unused"})
+# Who produced a write. ``unknown`` is always refused.
+_ORIGINS = frozenset({"cpu", "interrupt", "block", "vdc", "unknown"})
 _STATUSES = frozenset({"ok", "rejected", "budget_exhausted", "output_cap"})
 _CAP_KEYS = frozenset({"schema", "instruction_step", "write_trace", "return_proof",
                       "max_instructions", "max_record_bytes"})
+# Later probe revisions advertise write attribution; older streams stay valid
+# and keep the pre-attribution behaviour.
+_CAP_OPTIONAL = {"write_attribution": False}
 _START_KEYS = frozenset({"pc", "sp", "a", "x", "y", "p", "mpr"})
 _REC_KEYS = frozenset({"seq", "pc", "sp", "sp_in", "a", "x", "y", "p", "mpr", "cycles", "opcode",
                       "rts", "rts_target", "mpr_changed", "writes"})
+# Later probe revisions add these; older streams without them stay valid.
+_REC_OPTIONAL = {"rti": False, "rti_target": None, "p_popped": None, "irq": None,
+                 "mpr_in": None, "vdc_sentinel": None}
+_IRQ_KEYS = frozenset({"vector", "pc", "pc_to", "sp_in", "sp", "p_in", "p", "p_pushed"})
 _WRITE_KEYS = frozenset({"addr", "width", "value", "kind"})
+# Per-write attribution added with the attribution capability.
+_WRITE_OPTIONAL = {"bank": None, "region": None, "origin": None}
 _END_KEYS = frozenset({"status", "reason", "instructions", "cycles", "return_proven",
                       "return_pc", "writes", "allow_start", "allow_end",
                       "mpr_changed", "hardware_page_reachable"})
@@ -185,6 +226,7 @@ class Capabilities:
     instruction_step: bool
     write_trace: bool
     return_proof: bool
+    write_attribution: bool = False
 
 
 @dataclass(frozen=True)
@@ -204,6 +246,63 @@ class WriteRecord:
     width: int | None
     value: int | None
     kind: str
+    bank: int | None = None
+    region: str | None = None
+    origin: str | None = None
+
+
+@dataclass(frozen=True)
+class WriteAttribution:
+    """One write resolved against the mapping in force when it happened.
+
+    ``target`` is the classified destination: ``stack``, ``zero_page``, ``ram``,
+    ``hardware_page``, ``backup_ram``, ``unmapped``, ``non_ram``, ``ambiguous``
+    (the page mapping changed during the instruction) or ``unknown`` (no
+    address). Only ``stack``/``zero_page``/``ram`` are ever accepted.
+    """
+
+    seq: int
+    addr: int | None
+    width: int | None
+    value: int | None
+    kind: str
+    bank: int | None
+    region: str | None
+    target: str
+    origin: str
+
+
+@dataclass(frozen=True)
+class IrqRecord:
+    """An interrupt entry observed after one instruction (IRQ/BRK)."""
+
+    vector: int | None
+    pc: int
+    pc_to: int
+    sp_in: int
+    sp: int
+    p_in: int
+    p: int
+    p_pushed: int
+
+
+@dataclass(frozen=True)
+class VdcSentinel:
+    """The VDC register read before and after a refused ST0/ST1/ST2 opcode.
+
+    ``register`` is the address register for ST0 and the targeted data
+    register for ST1/ST2. ``unchanged`` is a real comparison of two reads;
+    an unreadable sentinel is represented by the absence of this object
+    (``None``), never by two equal placeholders.
+    """
+
+    register: int
+    before: int
+    after: int
+
+    @property
+    def unchanged(self):
+        return self.before == self.after
 
 
 @dataclass(frozen=True)
@@ -223,6 +322,12 @@ class InstructionRecord:
     rts_target: int | None
     mpr_changed: bool
     writes: tuple
+    rti: bool = False
+    rti_target: int | None = None
+    p_popped: int | None = None
+    irq: IrqRecord | None = None
+    mpr_in: tuple | None = None
+    vdc_sentinel: VdcSentinel | None = None
 
 
 @dataclass(frozen=True)
@@ -259,11 +364,21 @@ class NativeRun:
 
     @property
     def return_proof_kind(self):
-        """``RTS`` only when an executed RTS is present; RTI/IRQ entry is UNKNOWN."""
-        if any(record.rts for record in self.records):
+        """The kind of the observed return instruction, or ``UNKNOWN``.
+
+        A stream with both an RTS and an RTI is ambiguous and reports
+        ``UNKNOWN``; the corroboration step refuses it as well.
+        """
+        kinds = set()
+        for record in self.records:
+            if record.rts:
+                kinds.add(RETURN_PROOF_RTS)
+            if record.rti:
+                kinds.add(RETURN_PROOF_RTI)
+        if kinds == {RETURN_PROOF_RTS}:
             return RETURN_PROOF_RTS
-        if any(record.opcode in UNPROVEN_RETURN_OPCODES for record in self.records):
-            return RETURN_PROOF_UNKNOWN
+        if kinds == {RETURN_PROOF_RTI}:
+            return RETURN_PROOF_RTI
         return RETURN_PROOF_UNKNOWN
 
     def charge(self, charge):
@@ -309,21 +424,21 @@ class NativeRun:
         returned = False
         exit_state = None
         if abort is None:
-            return_proven = self._corroborated_return()
+            return_record = self._corroborated_return()
+            return_proven = return_record is not None
             returned = self.end.return_pc is not None and self.records[-1].pc == self.end.return_pc
             if not return_proven:
                 abort = ABORT_RETURN_NOT_PROVEN
             else:
-                rts = next(record for record in self.records if record.rts)
                 exit_state = EntryState(
                     slot=entry.slot,
                     entry=entry.entry,
-                    a=rts.a,
-                    x=rts.x,
-                    y=rts.y,
-                    p=rts.p,
-                    sp=rts.sp,
-                    mpr=tuple(rts.mpr),
+                    a=return_record.a,
+                    x=return_record.x,
+                    y=return_record.y,
+                    p=return_record.p,
+                    sp=return_record.sp,
+                    mpr=tuple(return_record.mpr),
                 )
         if abort is not None:
             returned = False
@@ -335,19 +450,17 @@ class NativeRun:
         ram_delta = {}
         bram_delta = {}
         mmio = []
-        for record in self.records:
-            for write in record.writes:
-                if write.addr is None:
-                    continue
-                bank = record.mpr[write.addr >> 13]
-                width = write.width if write.width is not None else 1
-                if write.kind == "vdc" or bank == 0xFF:
-                    mmio.append((write.addr, width))
-                elif write.kind == "memory" and write.value is not None:
-                    if bank == 0xF7:
-                        bram_delta[write.addr] = write.value
-                    else:
-                        ram_delta[write.addr] = write.value
+        for item in self.attributions():
+            if item.addr is None:
+                continue
+            width = item.width if item.width is not None else 1
+            if item.kind == "vdc" or item.target == "hardware_page" or item.bank == 0xFF:
+                mmio.append((item.addr, width))
+            elif item.kind == "memory" and item.value is not None:
+                if item.target == "backup_ram":
+                    bram_delta[item.addr] = item.value
+                elif item.target in ("stack", "zero_page", "ram"):
+                    ram_delta[item.addr] = item.value
         if bram_delta and abort is None:
             # The native path has no disposable BRAM image wired to it, so a
             # write that reached bank $F7 is refused instead of being reported.
@@ -355,6 +468,11 @@ class NativeRun:
             returned = False
             return_proven = False
             exit_state = None
+        return_kind = None
+        if return_proven:
+            # The corroborated return record is exactly one RTS or one RTI, so
+            # the kind is known here instead of being inferred downstream.
+            return_kind = RETURN_PROOF_RTS if return_record.rts else RETURN_PROOF_RTI
         return Observation(
             entry=entry,
             exit=exit_state,
@@ -365,68 +483,225 @@ class NativeRun:
             returned=returned,
             return_proven=return_proven,
             abort=abort,
+            return_kind=return_kind,
         )
 
+    @staticmethod
+    def _classify(addr, region):
+        """Classify one write target from its CPU address and physical region."""
+        if region == "hardware":
+            return "hardware_page"
+        if region == "backup_ram":
+            return "backup_ram"
+        if region == "unused":
+            return "unmapped"
+        if region == "wram":
+            if STACK_BASE <= addr <= STACK_TOP:
+                return "stack"
+            if ZERO_PAGE_BASE <= addr <= ZERO_PAGE_TOP:
+                return "zero_page"
+            return "ram"
+        # ROM/BIOS/card/CD-ROM RAM: mapped, but not the work RAM this path
+        # accepts writes to.
+        return "non_ram"
+
+    def attributions(self):
+        """Resolve every write against the mapping in force when it happened.
+
+        The MPR snapshot before and after the instruction are compared per
+        written page. A page whose mapping changed is ``ambiguous`` (or
+        ``hardware_page`` when either side is ``$FF``): its bank is never
+        guessed. A child-claimed bank or region that contradicts the resolved
+        mapping is a record error, not a policy refusal.
+        """
+        result = []
+        for record in self.records:
+            mpr_in = record.mpr_in if record.mpr_in is not None else record.mpr
+            for write in record.writes:
+                origin = write.origin if write.origin is not None else "cpu"
+                if write.addr is None:
+                    result.append(WriteAttribution(
+                        seq=record.seq, addr=None, width=write.width,
+                        value=write.value, kind=write.kind, bank=None,
+                        region=write.region, target="unknown", origin=origin))
+                    continue
+                page = write.addr >> 13
+                before = mpr_in[page]
+                after = record.mpr[page]
+                if before != after:
+                    target = "hardware_page" if 0xFF in (before, after) else "ambiguous"
+                    bank = None
+                else:
+                    target = None
+                    bank = before
+                if write.bank is not None:
+                    if bank is None:
+                        raise NativeRecordError(
+                            f"REC {record.seq}: write claims a bank on a changing page")
+                    if write.bank != bank:
+                        raise NativeRecordError(
+                            f"REC {record.seq}: write bank disagrees with the MPR mapping")
+                region = write.region
+                if region is not None and bank is not None:
+                    if (region == "hardware") != (bank == 0xFF):
+                        raise NativeRecordError(
+                            f"REC {record.seq}: hardware region without the hardware page")
+                    if region == "backup_ram" and bank != 0xF7:
+                        raise NativeRecordError(
+                            f"REC {record.seq}: backup_ram region outside bank $F7")
+                if target is None:
+                    if region is not None:
+                        target = self._classify(write.addr, region)
+                    else:
+                        # Pre-attribution stream: keep the previous resolution.
+                        target = ("hardware_page" if bank == 0xFF
+                                  else "backup_ram" if bank == 0xF7 else "ram")
+                result.append(WriteAttribution(
+                    seq=record.seq, addr=write.addr, width=write.width,
+                    value=write.value, kind=write.kind, bank=bank,
+                    region=region, target=target, origin=origin))
+        return tuple(result)
+
     def _policy_abort(self):
-        if self.end.hardware_page_reachable or any(0xFF in record.mpr
-                                                    for record in self.records):
+        if self.end.hardware_page_reachable or any(
+                0xFF in record.mpr
+                or (record.mpr_in is not None and 0xFF in record.mpr_in)
+                for record in self.records):
             return ABORT_HARDWARE_PAGE
-        if any(BRAM_MPR in record.mpr for record in self.records):
+        if any(BRAM_MPR in record.mpr
+               or (record.mpr_in is not None and BRAM_MPR in record.mpr_in)
+               for record in self.records):
             return ABORT_BRAM_UNGUARDED
         if self.end.mpr_changed or any(record.mpr_changed for record in self.records):
             return ABORT_MPR_CHANGED
-        for record in self.records:
-            for write in record.writes:
-                if write.kind == "vdc":
-                    return ABORT_VDC_WRITE
-                if write.kind == "block":
-                    return ABORT_BLOCK_TRANSFER
-                if write.kind == "unattributed":
-                    return ABORT_WRITE_UNATTRIBUTED
-                if write.addr is None:
-                    return ABORT_WRITE_UNATTRIBUTED
-                width = write.width if write.width is not None else 1
-                if not (self.end.allow_start <= write.addr
-                        and write.addr + width <= self.end.allow_end):
-                    # The whole access span, not just its first byte, must lie
-                    # inside the allowlist.
-                    return ABORT_WRITE_OUTSIDE
-                if write.kind == "attempted":
-                    # The operand address is inside the allowlist, but the actual
-                    # written byte could not be corroborated: never accept it.
-                    return ABORT_WRITE_UNATTRIBUTED
+        if any(record.mpr_in is not None and record.mpr_in != record.mpr
+               for record in self.records):
+            # A mapping change inside one instruction (even one that reverted)
+            # leaves bank attribution ambiguous: refuse, never guess.
+            return ABORT_MPR_CHANGED
+        for item in self.attributions():
+            if item.kind == "vdc":
+                return ABORT_VDC_WRITE
+            if item.kind == "block":
+                return ABORT_BLOCK_TRANSFER
+            if item.origin == "unknown":
+                return ABORT_WRITE_UNATTRIBUTED
+            if item.origin == "block":
+                return ABORT_BLOCK_TRANSFER
+            if item.origin == "vdc":
+                return ABORT_VDC_WRITE
+            if item.target == "hardware_page":
+                return ABORT_HARDWARE_PAGE
+            if item.target == "backup_ram":
+                return ABORT_BRAM_UNGUARDED
+            if item.target == "ambiguous":
+                return ABORT_MPR_CHANGED
+            if item.addr is None:
+                return ABORT_WRITE_UNATTRIBUTED
+            width = item.width if item.width is not None else 1
+            if not (self.end.allow_start <= item.addr
+                    and item.addr + width <= self.end.allow_end):
+                # The whole access span, not just its first byte, must lie
+                # inside the allowlist.
+                return ABORT_WRITE_OUTSIDE
+            if item.target in ("unmapped", "non_ram", "unknown"):
+                return ABORT_WRITE_UNATTRIBUTED
+            if item.kind == "attempted":
+                # The operand address is inside the allowlist, but the actual
+                # written byte could not be corroborated: never accept it.
+                return ABORT_WRITE_UNATTRIBUTED
         return None
 
     def _corroborated_return(self):
+        """Return the one corroborated return record, or None.
+
+        RTS pops two bytes; RTI pops three (P and PC). Both need the same
+        corroboration, and an interrupt entry additionally needs the RTI that
+        returns from it.
+        """
         if not self.end.return_proven:
-            return False
-        rts_records = [index for index, record in enumerate(self.records) if record.rts]
-        if len(rts_records) != 1:
-            raise NativeRecordError("RETURN_PROOF_UNCORROBORATED: expected exactly one RTS")
-        index = rts_records[0]
-        rts = self.records[index]
+            return None
+        returns = [index for index, record in enumerate(self.records)
+                   if record.rts or record.rti]
+        if len(returns) != 1:
+            raise NativeRecordError(
+                "RETURN_PROOF_UNCORROBORATED: expected exactly one return instruction")
+        index = returns[0]
+        record = self.records[index]
+        if record.rts:
+            kind = RETURN_PROOF_RTS
+            pop_size = 2
+            target = record.rts_target
+        else:
+            kind = RETURN_PROOF_RTI
+            pop_size = 3
+            target = record.rti_target
         if index + 1 >= len(self.records):
-            raise NativeRecordError("RETURN_PROOF_UNCORROBORATED: no post-RTS record")
+            raise NativeRecordError(
+                f"RETURN_PROOF_UNCORROBORATED: no post-{kind} record")
         following = self.records[index + 1]
         if index != len(self.records) - 2 or following is not self.records[-1]:
-            # The probe executes exactly one instruction after the RTS and then
-            # stops. Later instructions would make the proof a partial-run claim.
-            raise NativeRecordError("RETURN_PROOF_UNCORROBORATED: records continue after the RTS")
-        if rts.rts_target is None:
-            raise NativeRecordError("RETURN_PROOF_UNCORROBORATED: RTS without a target")
-        if following.pc != rts.rts_target:
-            raise NativeRecordError("RETURN_PROOF_UNCORROBORATED: next PC is not the RTS target")
-        if rts.sp != ((rts.sp_in + 2) & 0xFF):
-            raise NativeRecordError("RETURN_PROOF_UNCORROBORATED: RTS did not pop two bytes")
-        if rts.sp != self.start.sp:
-            raise NativeRecordError("RETURN_PROOF_UNCORROBORATED: RTS did not restore the entry stack")
-        if following.sp_in != rts.sp:
-            raise NativeRecordError("RETURN_PROOF_UNCORROBORATED: next record did not start at the post-RTS stack pointer")
-        if self.end.return_pc != rts.rts_target:
+            # The probe executes exactly one instruction after the return and
+            # then stops. Later instructions would make the proof a partial-run claim.
+            raise NativeRecordError(
+                f"RETURN_PROOF_UNCORROBORATED: records continue after the {kind}")
+        if target is None:
+            raise NativeRecordError(
+                f"RETURN_PROOF_UNCORROBORATED: {kind} without a target")
+        if following.pc != target:
+            raise NativeRecordError(
+                f"RETURN_PROOF_UNCORROBORATED: next PC is not the {kind} target")
+        if record.sp != ((record.sp_in + pop_size) & 0xFF):
+            raise NativeRecordError(
+                f"RETURN_PROOF_UNCORROBORATED: {kind} did not pop {pop_size} bytes")
+        if record.sp != self.start.sp:
+            raise NativeRecordError(
+                f"RETURN_PROOF_UNCORROBORATED: {kind} did not restore the entry stack")
+        if following.sp_in != record.sp:
+            raise NativeRecordError(
+                "RETURN_PROOF_UNCORROBORATED: next record did not start at the "
+                f"post-{kind} stack pointer")
+        if self.end.return_pc != target:
             raise NativeRecordError("RETURN_PROOF_UNCORROBORATED: END target disagrees")
-        if rts.rts != (rts.opcode == 0x60):
-            raise NativeRecordError("RETURN_PROOF_UNCORROBORATED: RTS flag disagrees with the opcode")
-        return True
+        # An abnormal END status is refused by the caller: either a mapped
+        # policy abort is present, or the status is refused as unmapped.
+        if record.rts != (record.opcode == 0x60):
+            raise NativeRecordError(
+                "RETURN_PROOF_UNCORROBORATED: RTS flag disagrees with the opcode")
+        if record.rti and record.opcode != 0x40:
+            raise NativeRecordError(
+                "RETURN_PROOF_UNCORROBORATED: RTI flag disagrees with the opcode")
+        self._check_irq_return(record, index)
+        return record
+
+    def _check_irq_return(self, record, index):
+        """An observed interrupt entry must be the one this RTI returns from."""
+        entries = [position for position, item in enumerate(self.records)
+                   if item.irq is not None]
+        if not entries:
+            return
+        if len(entries) != 1:
+            raise NativeRecordError(
+                "IRQ_UNCORROBORATED: expected exactly one interrupt entry")
+        position = entries[0]
+        irq = self.records[position].irq
+        if not record.rti:
+            raise NativeRecordError("IRQ_UNCORROBORATED: interrupt entry without an RTI")
+        if position >= index:
+            raise NativeRecordError("IRQ_UNCORROBORATED: interrupt entry after the return")
+        handler = self.records[position + 1]
+        if handler.pc != irq.pc_to or handler.sp_in != irq.sp:
+            raise NativeRecordError(
+                "IRQ_UNCORROBORATED: next record is not the vector handler entry")
+        if record.sp_in != irq.sp:
+            raise NativeRecordError(
+                "IRQ_UNCORROBORATED: RTI did not start at the interrupt stack pointer")
+        if record.rti_target != irq.pc:
+            raise NativeRecordError(
+                "IRQ_UNCORROBORATED: RTI target is not the interrupted PC")
+        if record.sp != irq.sp_in:
+            raise NativeRecordError(
+                "IRQ_UNCORROBORATED: RTI did not restore the pre-interrupt stack")
 
 
 def _no_duplicate_keys(pairs):
@@ -438,7 +713,12 @@ def _no_duplicate_keys(pairs):
     return result
 
 
-def _object(payload, keys, label):
+def _object(payload, keys, label, optional=None):
+    """Strictly parse one JSON object with an exact key set.
+
+    ``optional`` maps later-added keys to their default: they may be absent
+    (older probe revisions) but no other key is ever accepted.
+    """
     try:
         value = json.loads(payload, object_pairs_hook=_no_duplicate_keys)
     except NativeRecordError:
@@ -449,10 +729,14 @@ def _object(payload, keys, label):
         raise NativeRecordError(f"{label}: invalid JSON") from error
     if type(value) is not dict:
         raise NativeRecordError(f"{label}: not a JSON object")
-    if set(value) != keys:
+    optional = optional or {}
+    allowed = keys | set(optional)
+    if not keys <= set(value) or not set(value) <= allowed:
         missing = sorted(keys - set(value))
-        extra = sorted(set(value) - keys)
+        extra = sorted(set(value) - allowed)
         raise NativeRecordError(f"{label}: wrong key set (missing {missing}, extra {extra})")
+    for key, default in optional.items():
+        value.setdefault(key, default)
     return value
 
 
@@ -474,8 +758,9 @@ def _mpr(value, label):
     return tuple(_int(item, f"{label} MPR byte", 0, 0xFF) for item in value)
 
 
-def _read_write(value, label):
-    if type(value) is not dict or set(value) != _WRITE_KEYS:
+def _read_write(value, label, attribution=False):
+    if (type(value) is not dict or not _WRITE_KEYS <= set(value)
+            or not set(value) <= _WRITE_KEYS | set(_WRITE_OPTIONAL)):
         raise NativeRecordError(f"{label}: write record has the wrong key set")
     kind = value["kind"]
     if type(kind) is not str or kind not in _WRITE_KINDS:
@@ -489,19 +774,47 @@ def _read_write(value, label):
         _int(width, f"{label} width", 1, 8)
     if stored is not None:
         _int(stored, f"{label} value", 0, 0xFF)
+    bank = value.get("bank")
+    region = value.get("region")
+    origin = value.get("origin")
+    if bank is not None:
+        _int(bank, f"{label} bank", 0, 0xFF)
+    if region is not None:
+        if type(region) is not str or region not in _REGIONS:
+            raise NativeRecordError(f"{label}: unknown write region {region!r}")
+    if origin is not None:
+        if type(origin) is not str or origin not in _ORIGINS:
+            raise NativeRecordError(f"{label}: unknown write origin {origin!r}")
+    if (bank is None) != (region is None):
+        raise NativeRecordError(f"{label}: bank and region must be given together")
     if kind == "memory":
         if addr is None or width is None or stored is None:
             raise NativeRecordError(f"{label}: a memory write needs addr, width and value")
     elif kind == "attempted":
         if addr is None or width is None or stored is not None:
             raise NativeRecordError(f"{label}: an attempted write needs addr, width and no value")
-    elif kind == "vdc" or kind == "block":
+    elif kind == "vdc":
         if addr is None or width is None or stored is not None:
-            raise NativeRecordError(f"{label}: a {kind} write needs addr, width and no value")
+            raise NativeRecordError(f"{label}: a vdc write needs addr, width and no value")
+    elif kind == "block":
+        # A block transfer is refused by kind alone, so it stays attributable
+        # even when the operand address or width is unknown.
+        if stored is not None:
+            raise NativeRecordError(f"{label}: a block write carries no value")
     else:
         if addr is not None or width is not None or stored is not None:
             raise NativeRecordError(f"{label}: an unattributed write must carry no address")
-    return WriteRecord(addr=addr, width=width, value=stored, kind=kind)
+    if attribution:
+        # The probe that advertises attribution must label every write and
+        # resolve every addressable store to a physical bank and region.
+        if origin is None:
+            raise NativeRecordError(f"{label}: attribution requires an origin")
+        if kind in ("memory", "attempted") and addr is not None and bank is None:
+            raise NativeRecordError(f"{label}: attribution requires bank and region")
+        if kind in ("vdc", "unattributed") and (bank is not None or region is not None):
+            raise NativeRecordError(f"{label}: {kind} write cannot claim a bank")
+    return WriteRecord(addr=addr, width=width, value=stored, kind=kind,
+                       bank=bank, region=region, origin=origin)
 
 
 def _read_start(value):
@@ -516,7 +829,31 @@ def _read_start(value):
     )
 
 
-def _read_record(value, index, max_instructions):
+def _read_irq(value, seq, record_sp_in, record_sp, record_p):
+    if type(value) is not dict or set(value) != _IRQ_KEYS:
+        raise NativeRecordError(f"REC {seq}: IRQ entry has the wrong key set")
+    vector = value["vector"]
+    if vector is not None:
+        _int(vector, f"REC {seq} IRQ vector", 0, 0xFFFF)
+    pc = _int(value["pc"], f"REC {seq} IRQ pc", 0, 0xFFFF)
+    pc_to = _int(value["pc_to"], f"REC {seq} IRQ pc_to", 0, 0xFFFF)
+    sp_in = _int(value["sp_in"], f"REC {seq} IRQ sp_in", 0, 0xFF)
+    sp = _int(value["sp"], f"REC {seq} IRQ sp", 0, 0xFF)
+    p_in = _int(value["p_in"], f"REC {seq} IRQ p_in", 0, 0xFF)
+    p = _int(value["p"], f"REC {seq} IRQ p", 0, 0xFF)
+    p_pushed = _int(value["p_pushed"], f"REC {seq} IRQ p_pushed", 0, 0xFF)
+    if sp != ((sp_in - 3) & 0xFF):
+        raise NativeRecordError(f"REC {seq}: IRQ entry did not push three bytes")
+    if not p & 0x04:
+        raise NativeRecordError(f"REC {seq}: IRQ entry did not set the IRQ mask")
+    if sp_in != record_sp_in or sp != record_sp or p != record_p:
+        raise NativeRecordError(
+            f"REC {seq}: IRQ entry disagrees with the instruction record")
+    return IrqRecord(vector=vector, pc=pc, pc_to=pc_to, sp_in=sp_in, sp=sp,
+                     p_in=p_in, p=p, p_pushed=p_pushed)
+
+
+def _read_record(value, index, max_instructions, attribution=False):
     seq = _int(value["seq"], "REC seq", 1, max_instructions)
     if seq != index:
         raise NativeRecordError(f"REC seq {seq} is not the expected {index} (gap or reorder)")
@@ -528,28 +865,83 @@ def _read_record(value, index, max_instructions):
         raise NativeRecordError(f"REC {seq}: RTS record without a target")
     if not rts and target is not None:
         raise NativeRecordError(f"REC {seq}: non-RTS record with a target")
+    rti = _bool(value["rti"], f"REC {seq} rti")
+    rti_target = value["rti_target"]
+    if rti_target is not None:
+        _int(rti_target, f"REC {seq} rti_target", 0, 0xFFFF)
+    p_popped = value["p_popped"]
+    if p_popped is not None:
+        _int(p_popped, f"REC {seq} p_popped", 0, 0xFF)
+    if rts and rti:
+        raise NativeRecordError(f"REC {seq}: record is both RTS and RTI")
+    if rti:
+        if rti_target is None or p_popped is None:
+            raise NativeRecordError(f"REC {seq}: RTI record needs a target and popped P")
+    elif rti_target is not None or p_popped is not None:
+        raise NativeRecordError(f"REC {seq}: non-RTI record carries RTI fields")
     writes = value["writes"]
     if type(writes) is not list or len(writes) > MAX_WRITES_PER_RECORD:
         raise NativeRecordError(f"REC {seq}: writes must be a bounded list")
     opcode = _int(value["opcode"], f"REC {seq} opcode", 0, 0xFF)
     if rts != (opcode == 0x60):
         raise NativeRecordError(f"REC {seq}: rts flag disagrees with opcode {opcode:#04x}")
+    if rti and opcode != 0x40:
+        raise NativeRecordError(f"REC {seq}: rti flag disagrees with opcode {opcode:#04x}")
+    sp_in = _int(value["sp_in"], f"REC {seq} sp_in", 0, 0xFF)
+    sp = _int(value["sp"], f"REC {seq} sp", 0, 0xFF)
+    p = _int(value["p"], f"REC {seq} p", 0, 0xFF)
+    if rti and p != (p_popped & 0xEF):
+        # SetP clears the B flag: the recorded P must be the popped value
+        # with that one bit masked.
+        raise NativeRecordError(f"REC {seq}: P is not the popped value")
+    irq = value["irq"]
+    if irq is not None:
+        irq = _read_irq(irq, seq, sp_in, sp, p)
+    mpr = _mpr(value["mpr"], f"REC {seq}")
+    mpr_in = value["mpr_in"]
+    if mpr_in is not None:
+        mpr_in = _mpr(mpr_in, f"REC {seq} mpr_in")
+    elif attribution:
+        raise NativeRecordError(f"REC {seq}: attribution requires mpr_in")
+    vdc_sentinel = value["vdc_sentinel"]
+    if vdc_sentinel is not None:
+        if opcode not in (0x03, 0x13, 0x23):
+            raise NativeRecordError(
+                f"REC {seq}: only an ST0/ST1/ST2 record carries a VDC sentinel")
+        if type(vdc_sentinel) is not dict or set(vdc_sentinel) != {
+                "register", "before", "after"}:
+            raise NativeRecordError(f"REC {seq}: VDC sentinel has the wrong key set")
+        vdc_sentinel = VdcSentinel(
+            register=_int(vdc_sentinel["register"], f"REC {seq} sentinel register",
+                          0, 0x1F),
+            before=_int(vdc_sentinel["before"], f"REC {seq} sentinel before",
+                        0, 0xFFFF),
+            after=_int(vdc_sentinel["after"], f"REC {seq} sentinel after",
+                       0, 0xFFFF),
+        )
     return InstructionRecord(
         seq=seq,
         pc=_int(value["pc"], f"REC {seq} pc", 0, 0xFFFF),
-        sp=_int(value["sp"], f"REC {seq} sp", 0, 0xFF),
-        sp_in=_int(value["sp_in"], f"REC {seq} sp_in", 0, 0xFF),
+        sp=sp,
+        sp_in=sp_in,
         a=_int(value["a"], f"REC {seq} a", 0, 0xFF),
         x=_int(value["x"], f"REC {seq} x", 0, 0xFF),
         y=_int(value["y"], f"REC {seq} y", 0, 0xFF),
-        p=_int(value["p"], f"REC {seq} p", 0, 0xFF),
-        mpr=_mpr(value["mpr"], f"REC {seq}"),
+        p=p,
+        mpr=mpr,
         cycles=_int(value["cycles"], f"REC {seq} cycles", 0, 0xFFFFFFFF),
-        opcode=_int(value["opcode"], f"REC {seq} opcode", 0, 0xFF),
+        opcode=opcode,
         rts=rts,
         rts_target=target,
         mpr_changed=_bool(value["mpr_changed"], f"REC {seq} mpr_changed"),
-        writes=tuple(_read_write(item, f"REC {seq} write") for item in writes),
+        writes=tuple(_read_write(item, f"REC {seq} write", attribution)
+                     for item in writes),
+        rti=rti,
+        rti_target=rti_target,
+        p_popped=p_popped,
+        irq=irq,
+        mpr_in=mpr_in,
+        vdc_sentinel=vdc_sentinel,
     )
 
 
@@ -630,13 +1022,15 @@ def _parse_stream(text, *, max_record_bytes=MAX_RECORD_BYTES,
         if prefix == "CAP":
             if capabilities is not None:
                 raise NativeRecordError("duplicate CAP record")
-            value = _object(payload, _CAP_KEYS, "CAP")
+            value = _object(payload, _CAP_KEYS, "CAP", _CAP_OPTIONAL)
             if value["schema"] != NATIVE_SCHEMA:
                 raise NativeRecordError("CAP: unsupported schema")
             capabilities = Capabilities(
                 instruction_step=_bool(value["instruction_step"], "CAP instruction_step"),
                 write_trace=_bool(value["write_trace"], "CAP write_trace"),
                 return_proof=_bool(value["return_proof"], "CAP return_proof"),
+                write_attribution=_bool(value["write_attribution"],
+                                        "CAP write_attribution"),
             )
             _int(value["max_instructions"], "CAP max_instructions", 1, MAX_INSTRUCTIONS)
             cap_max_instructions = value["max_instructions"]
@@ -656,8 +1050,10 @@ def _parse_stream(text, *, max_record_bytes=MAX_RECORD_BYTES,
         elif prefix == "REC":
             if start is None or end is not None:
                 raise NativeRecordError("REC out of order")
-            records.append(_read_record(_object(payload, _REC_KEYS, "REC"),
-                                        len(records) + 1, cap_max_instructions))
+            records.append(_read_record(
+                _object(payload, _REC_KEYS, "REC", _REC_OPTIONAL),
+                len(records) + 1, cap_max_instructions,
+                attribution=capabilities.write_attribution))
         elif prefix == "END":
             if end is not None or start is None:
                 raise NativeRecordError("END out of order")
@@ -687,8 +1083,36 @@ def _parse_stream(text, *, max_record_bytes=MAX_RECORD_BYTES,
         raise NativeRecordError("END write count does not match the record stream")
     if end.mpr_changed and not any(record.mpr_changed for record in records):
         raise NativeRecordError("END claims an MPR change no record shows")
-    if end.hardware_page_reachable and not any(0xFF in record.mpr for record in records):
+    if end.hardware_page_reachable and not any(
+            0xFF in record.mpr
+            or (record.mpr_in is not None and 0xFF in record.mpr_in)
+            for record in records):
         raise NativeRecordError("END claims a reachable hardware page no record shows")
+    if end.reason in (REASON_VDC_WRITE_BLOCKED, REASON_VDC_WRITE_UNMEASURED,
+                      REASON_VDC_SIDE_EFFECT):
+        # The probe refuses ST0/ST1/ST2 before execution: exactly one zero-cycle
+        # vdc record, as the last record, is the pre-block FACT. The sentinel
+        # is the separate state-unchanged CONFIRMATION, and an absent sentinel
+        # is never accepted as one.
+        blocked = [record for record in records
+                   if any(write.kind == "vdc" for write in record.writes)]
+        if (len(blocked) != 1 or blocked[0] is not records[-1]
+                or blocked[0].cycles != 0
+                or blocked[0].opcode not in (0x03, 0x13, 0x23)):
+            raise NativeRecordError(
+                "END claims a pre-blocked VDC write the record stream does not show")
+        sentinel = blocked[0].vdc_sentinel
+        if end.reason == REASON_VDC_WRITE_BLOCKED:
+            if sentinel is None or not sentinel.unchanged:
+                raise NativeRecordError(
+                    "END claims an unchanged VDC state without a sentinel confirmation")
+        elif end.reason == REASON_VDC_WRITE_UNMEASURED:
+            if sentinel is not None:
+                raise NativeRecordError(
+                    "END claims an unmeasured VDC sentinel but the record carries one")
+        elif sentinel is None or sentinel.unchanged:
+            raise NativeRecordError(
+                "END claims a VDC side effect the sentinel does not show")
     if requested_allow is not None and (end.allow_start, end.allow_end) != requested_allow:
         raise NativeRecordError("END allowlist differs from the requested allowlist")
     return NativeRun(capabilities=capabilities, start=start, records=tuple(records), end=end,
@@ -731,7 +1155,8 @@ class NativeProbeExecutor:
         self.probe = Path(probe)
         self.bios = Path(bios)
         self.cue = Path(cue)
-        if mode not in ("run", "outside", "spin", "halt"):
+        if mode not in ("run", "outside", "spin", "halt", "irq", "rti",
+                        "vdc0", "vdc1", "vdc2", "vdc_unmeasured"):
             raise ValueError(f"unsupported probe mode {mode!r}")
         self.mode = mode
         if type(budget) is not int or not 4 <= budget <= MAX_INSTRUCTIONS:
@@ -1023,7 +1448,43 @@ class NativeProbeExecutor:
                 return False
             time.sleep(_POLL_SECONDS)
 
-    def _launch(self, expected_rom_sha256=None, deadline=None):
+    def _require_verified_input(self, descriptor, expected_rom_sha256):
+        """Validate an already verified sealed descriptor without a path open.
+
+        ``descriptor`` was opened and hashed by :mod:`refobs.provenance` and is
+        owned by the caller: it is never closed here. Its bytes are re-checked
+        against the synthetic registry and the permit digest, so a descriptor
+        verified for a different input cannot be executed as this BIOS
+        (``NATIVE_ROM_SHA256_MISMATCH``). Only the two registered sizes are
+        read, so an arbitrary descriptor cannot force an unbounded read.
+        """
+        if type(descriptor) is not int or descriptor < 0:
+            raise Refused(ABORT_ROM_UNAVAILABLE)
+        try:
+            info = os.fstat(descriptor)
+        except OSError:
+            raise Refused(ABORT_ROM_UNAVAILABLE) from None
+        if not stat.S_ISREG(info.st_mode):
+            raise Refused(ABORT_ROM_UNAVAILABLE)
+        if info.st_size not in SYNTHETIC_BIOS_SIZES:
+            # Only those sizes can be a registered synthetic fixture, so an
+            # arbitrary descriptor is refused before any read.
+            raise Refused(ABORT_INPUT_NOT_SYNTHETIC)
+        try:
+            data = os.pread(descriptor, info.st_size, 0)
+        except OSError:
+            raise Refused(ABORT_ROM_UNAVAILABLE) from None
+        if len(data) != info.st_size:
+            raise Refused(ABORT_ROM_UNAVAILABLE)
+        digest = hashlib.sha256(data).hexdigest()
+        if digest not in SYNTHETIC_BIOS_SHA256:
+            raise Refused(ABORT_INPUT_NOT_SYNTHETIC)
+        if expected_rom_sha256 is not None and digest != expected_rom_sha256:
+            raise Refused(ABORT_ROM_MISMATCH)
+        return descriptor
+
+    def _launch(self, expected_rom_sha256=None, deadline=None,
+                verified_input_fd=None):
         if deadline is not None and (type(deadline) not in (int, float)
                                      or not math.isfinite(deadline)):
             raise ValueError("deadline must be a finite monotonic timestamp")
@@ -1035,8 +1496,16 @@ class NativeProbeExecutor:
             if not path.is_file():
                 raise NativeProbeError(f"missing {label} input")
         bios_fd = None
+        owns_bios_fd = False
         try:
-            bios_fd = self._open_verified_bios(expected_rom_sha256)
+            if verified_input_fd is None:
+                bios_fd = self._open_verified_bios(expected_rom_sha256)
+                owns_bios_fd = True
+            else:
+                # Consume the descriptor provenance verified; never re-open the
+                # swappable path. The caller keeps ownership (no close below).
+                bios_fd = self._require_verified_input(
+                    verified_input_fd, expected_rom_sha256)
             bios_path = f"/proc/self/fd/{bios_fd}"
             if not os.path.exists(bios_path):
                 # The fd-passing design is Linux/procfs-specific; refuse rather
@@ -1087,10 +1556,11 @@ class NativeProbeExecutor:
                 raise NativeProbeError(f"probe exited with status {returncode}")
             return text
         finally:
-            if bios_fd is not None:
+            if bios_fd is not None and owns_bios_fd:
                 os.close(bios_fd)
 
-    def run(self, *, expected_rom_sha256=None, deadline=None):
+    def run(self, *, expected_rom_sha256=None, deadline=None,
+            verified_input_fd=None):
         """Run the probe once and return the strictly parsed stream.
 
         ``expected_rom_sha256`` is the permit's ROM digest when called from the
@@ -1099,18 +1569,28 @@ class NativeProbeExecutor:
         make it executable. ``deadline`` is an absolute ``time.monotonic()``
         timestamp: the child wait is clamped to the remaining time and the
         process group is killed and reaped when it expires.
+
+        ``verified_input_fd`` is an already verified, sealed descriptor of the
+        launch input (for example the memfd yielded by
+        :func:`refobs.provenance.verify_launch`). When given, the BIOS path is
+        not opened at all: the descriptor is validated (synthetic registry and
+        permit digest) and passed to the child through
+        ``/proc/self/fd/<fd>``. The descriptor stays owned by the caller.
         """
         return parse_record_stream(
-            self._launch(expected_rom_sha256, deadline),
+            self._launch(expected_rom_sha256, deadline,
+                         verified_input_fd=verified_input_fd),
             max_record_bytes=self.max_record_bytes,
             requested_max_instructions=self.budget,
             requested_allow=self.allow,
         )
 
-    def observe(self, entry, *, expected_rom_sha256=None, deadline=None):
+    def observe(self, entry, *, expected_rom_sha256=None, deadline=None,
+                verified_input_fd=None):
         """Map one bounded run to a :class:`~refobs.contract.Observation`."""
         return self.run(expected_rom_sha256=expected_rom_sha256,
-                        deadline=deadline).to_observation(entry)
+                        deadline=deadline,
+                        verified_input_fd=verified_input_fd).to_observation(entry)
 
 
 def _check_native_entry(state):
@@ -1179,6 +1659,7 @@ def _normalize_observation(observation, state):
         returned=observation.returned,
         return_proven=observation.return_proven,
         abort=observation.abort,
+        return_kind=observation.return_kind,
     )
 
 
@@ -1223,6 +1704,9 @@ class NativeObservationExecutor:
 
     _refobs_executor_kind = NATIVE_EXECUTOR
     _refobs_executor_id = NATIVE_EXECUTOR_ID
+    #: The envelope may hand a sealed provenance descriptor to this executor.
+    #: It is forwarded to the probe launch unchanged and stays caller-owned.
+    accepts_verified_input = True
 
     def __init__(self, probe):
         if not isinstance(probe, NativeProbeExecutor):
@@ -1233,7 +1717,8 @@ class NativeObservationExecutor:
     def probe(self):
         return self._probe
 
-    def __call__(self, machine, charge, state, limits, permit=None, deadline=None):
+    def __call__(self, machine, charge, state, limits, permit=None, deadline=None,
+                 verified_input_fd=None):
         if machine is not None:
             raise Refused(ABORT_MACHINE_UNEXPECTED)
         if not isinstance(state, EntryState):
@@ -1256,9 +1741,12 @@ class NativeObservationExecutor:
         entry_view = _native_entry_view(state)
         # The BIOS is opened and verified once inside the probe launch: its
         # content must be a registered synthetic fixture *and* match the
-        # permit's ROM digest, and the child reads the verified descriptor.
+        # permit's ROM digest, and the child reads the verified descriptor. A
+        # descriptor handed in by the envelope is used instead of opening the
+        # path again, so the bytes provenance verified are the bytes executed.
         run = self._probe.run(expected_rom_sha256=permit.rom_sha256,
-                              deadline=deadline)
+                              deadline=deadline,
+                              verified_input_fd=verified_input_fd)
         run.charge(charge)
         return _normalize_observation(run.to_observation(entry_view), state)
 
