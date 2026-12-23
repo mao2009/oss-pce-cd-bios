@@ -91,6 +91,30 @@ _BANK_DATA_KEY_RE = re.compile(r'^src/bank(\d+)/data_[A-Za-z0-9_]+\.s$')
 # Code+data bank code source: same directory-bank rule as the data source.
 _BANK_CODE_KEY_RE = re.compile(r'^src/bank(\d+)/code_[A-Za-z0-9_]+\.s$')
 _DISPATCHER_KEY_RE = re.compile(r'^src/trampoline/multibank_dispatcher(?:_[0-9A-Fa-f]{2})?\.s$')
+_EXPORT_DIRECTIVE_RE = re.compile(r'^\s*\.export\b(.*)$', re.IGNORECASE)
+
+
+def exports_shared_routine(source_text: str, shared_names) -> bool:
+    """True when a source `.export`s one of the declared bank0 shared routines.
+
+    Used only to decide whether a MAPPED slot's residual override (its API body
+    now lives in a bank, but it may still define a bank0 shared tail) must stay
+    in the bank0 link. Fail-closed by construction: a wrong positive trips the
+    link/verify (duplicate API entry or a non-shared body), a wrong negative
+    leaves the shared routine undefined at link time.
+    """
+    wanted = set(shared_names)
+    if not wanted:
+        return False
+    for line in source_text.splitlines():
+        code = line.split(';', 1)[0]
+        m = _EXPORT_DIRECTIVE_RE.match(code)
+        if not m:
+            continue
+        for token in m.group(1).replace(',', ' ').split():
+            if token in wanted:
+                return True
+    return False
 
 # R1-01: per-slot explicit MPR operation allow contract. Default DENY.
 # Value: frozenset of allowed MPR bitmasks (immediate to TAM/TMA).
@@ -1871,9 +1895,10 @@ _DISPATCHER_ALLOWED_SP_GUARD = _DISPATCHER_ALLOWED | {'bcc', 'bcs', 'cpx', 'sec'
 # Slots whose dispatcher carries the entry SP guard (single source for the
 # allowlist, the branch capture, the reject-stub RTS exemption and the shape
 # verifier).
-_SP_GUARD_SLOTS = frozenset({0x41, 0x44, 0x4F})
+_SP_GUARD_SLOTS = frozenset({0x41, 0x43, 0x44, 0x4F})
 _DISPATCHER_ALLOWED_BY_SLOT = {0x34: _DISPATCHER_ALLOWED_34,
                                0x42: _DISPATCHER_ALLOWED_42,
+                               0x43: _DISPATCHER_ALLOWED_SP_GUARD | {'eor', 'and', 'sta'},
                                0x41: _DISPATCHER_ALLOWED_SP_GUARD,
                                0x44: _DISPATCHER_ALLOWED_SP_GUARD,
                                0x4F: _DISPATCHER_ALLOWED_SP_GUARD}
@@ -1907,6 +1932,7 @@ _DISPATCHER_ENTRY_MIN = {
     0x34: 0x0A,
     0x3F: 0x0B,
     0x42: 0x0D,
+    0x43: 0x0D,
     0x45: 0x08,
     0x44: 0x07,
     0x41: 0x0A,
@@ -2113,8 +2139,8 @@ def _verify_dispatcher_restore_epilogue(slot: int, insns,
                          f'{prev[3].upper()} {prev[4]}')
 
 
-def _slot42_frame_slots(insns, restore_addr):
-    """Derive the $42 stack-frame slots by simulating the dispatcher pushes.
+def _frame_slots(slot: int, insns, restore_addr):
+    """Derive a FAR_RESULT_P slot's stack-frame slots from the dispatcher pushes.
 
     The dispatcher is straight-line ferry code, so the frame is fully
     determined by its push/pull order: the PHP at entry saves the caller P,
@@ -2124,14 +2150,16 @@ def _slot42_frame_slots(insns, restore_addr):
     from the frame instead of a hard-coded instruction list: an off-by-one
     INX in the merge changes the derived slot and is refused.
 
-    The body JSR is net zero for this frame: the body RTS returns to the
-    dispatcher and pops the same two return-address bytes.
+    The entry SP guard (when present) is balanced (PHX ... PLX) and the body
+    JSR is net zero for this frame: the body RTS returns to the dispatcher and
+    pops the same two return-address bytes.
 
     Returns (slots, merge_ops): `slots` maps 'caller_p'/'body_p'/'mpr6' to
     entry-relative addresses; `merge_ops` is the ordered
     [(mnemonic, operand, x)] after the MPR6 restore up to and including the
     merged-P store, with X as it stands at each instruction.
     """
+    where = f'slot ${slot:02X} dispatcher'
     s = 0
     x = None
     x_at_restore = None
@@ -2145,7 +2173,7 @@ def _slot42_frame_slots(insns, restore_addr):
         if mnemonic in ('php', 'pha', 'phx'):
             if pushed == 0:
                 if mnemonic != 'php':
-                    raise ValueError('slot $42 dispatcher: FAR_RESULT_P frame '
+                    raise ValueError(f'{where}: FAR_RESULT_P frame '
                                      'must start with PHP (caller P save)')
                 slots['caller_p'] = s
             elif mnemonic == 'pha' and prev == 'tma':
@@ -2178,88 +2206,109 @@ def _slot42_frame_slots(insns, restore_addr):
     slots['arg_lo'] = 4  # plus the 2-byte JSR return address sit above entry S)
     missing = sorted({'caller_p', 'body_p', 'mpr6'} - set(slots))
     if missing:
-        raise ValueError('slot $42 dispatcher: FAR_RESULT_P frame is missing '
+        raise ValueError(f'{where}: FAR_RESULT_P frame is missing '
                          f'{missing} (needs PHP at entry, PHA after TMA and '
                          'PHP after the body JSR)')
     if x_at_restore is None or x_at_restore != slots['mpr6']:
-        raise ValueError('slot $42 dispatcher: FAR_RESULT_P must reach the MPR6 '
+        raise ValueError(f'{where}: FAR_RESULT_P must reach the MPR6 '
                          'slot with TSX/INX before the restore '
                          f'(X={x_at_restore}, MPR6 slot={slots["mpr6"]})')
     return slots, merge_ops
 
 
-def _verify_slot42_result_p(insns, jsr_body_addr, restore_addr) -> None:
-    """Pin the $42 FAR_RESULT_P (P-preserving) dispatcher shape.
+def _slot42_frame_slots(insns, restore_addr):
+    """Backward-compatible $42 wrapper for _frame_slots (host tests import it)."""
+    return _frame_slots(0x42, insns, restore_addr)
+
+
+def _verify_result_p(slot: int, insns, jsr_body_addr, restore_addr,
+                     branch_edges=()) -> None:
+    """Pin a FAR_RESULT_P (P-preserving) dispatcher shape.
 
     The body P is saved immediately after the body JSR, and after the MPR6
     restore the saved caller P is updated branchlessly:
         dex; lda $2100,x; inx...; eor $2100,x; and #$FB;
         eor $2100,x; sta $2100,x
     The expected slots are DERIVED from the simulated push/pull frame
-    (_slot42_frame_slots), not listed literally: with X on the MPR6 slot,
-    body P is one below and caller P three above, so the INX count between
-    the body-P load and the caller-P merge is checked through the slot it
-    must reach. merged = callerP ^ ((callerP ^ bodyP) & ~$04): bit 2 keeps
-    the caller I (the body always returns I=1 from the SEI window) and every
-    other bit (C/V/N/Z included) comes from the body. The final PLP delivers
-    it.
+    (_frame_slots), not listed literally: with X on the MPR6 slot, body P is
+    one below and caller P three above, so the INX count between the body-P
+    load and the caller-P merge is checked through the slot it must reach.
+    merged = callerP ^ ((callerP ^ bodyP) & ~$04): bit 2 keeps the caller I
+    (the body always returns I=1 from the SEI window) and every other bit
+    (C/V/N/Z included) comes from the body. The final PLP delivers it.
+
+    `branch_edges` is the SP-guard's forward branches (empty without a guard):
+    the reject stub's PLP is not the return-path flag restore, so only the
+    instructions before the stub are considered.
     """
+    where = f'slot ${slot:02X} dispatcher'
     jsr_index = next((i for i, insn in enumerate(insns)
                       if insn[0] == jsr_body_addr), None)
     if jsr_index is None:
-        raise ValueError('slot $42 dispatcher: FAR_RESULT_P requires the single body JSR')
+        raise ValueError(f'{where}: FAR_RESULT_P requires the single body JSR')
     if jsr_index + 1 >= len(insns):
-        raise ValueError('slot $42 dispatcher: body JSR is terminal')
+        raise ValueError(f'{where}: body JSR is terminal')
     saved_p = insns[jsr_index + 1]
     if saved_p[3] != 'php':
-        raise ValueError(f'slot $42 dispatcher ${saved_p[0]:04X}: body JSR must be '
+        raise ValueError(f'{where} ${saved_p[0]:04X}: body JSR must be '
                          f'immediately followed by PHP (body P save), got {saved_p[3].upper()}')
-    slots, merge_ops = _slot42_frame_slots(insns, restore_addr)
+    slots, merge_ops = _frame_slots(slot, insns, restore_addr)
     shape = [mnemonic for mnemonic, _op, _x in merge_ops]
     if [m for m in shape if m != 'inx'] != ['dex', 'lda', 'eor', 'and', 'eor', 'sta']:
-        raise ValueError('slot $42 dispatcher: FAR_RESULT_P merge must be '
+        raise ValueError(f'{where}: FAR_RESULT_P merge must be '
                          f'DEX; LDA; INX...; EOR; AND; EOR; STA, got {shape}')
     for mnemonic, op, _x in merge_ops:
         if mnemonic in ('lda', 'eor', 'sta') and op != '$2100,x':
-            raise ValueError(f'slot $42 dispatcher: FAR_RESULT_P merge '
+            raise ValueError(f'{where}: FAR_RESULT_P merge '
                              f'{mnemonic.upper()} {op} must target the stack '
                              'page ($2100,x)')
     masks = [op for mnemonic, op, _x in merge_ops if mnemonic == 'and']
     if masks != ['#$fb']:
-        raise ValueError('slot $42 dispatcher: FAR_RESULT_P merge must AND #$FB '
+        raise ValueError(f'{where}: FAR_RESULT_P merge must AND #$FB '
                          f'(keep caller I only), got {masks}')
     reads = [(mnemonic, x) for mnemonic, _op, x in merge_ops
              if mnemonic in ('lda', 'eor', 'sta')]
     expected = [('lda', slots['body_p']), ('eor', slots['caller_p']),
                 ('eor', slots['caller_p']), ('sta', slots['caller_p'])]
     if reads != expected:
-        raise ValueError('slot $42 dispatcher: FAR_RESULT_P merge must load the '
+        raise ValueError(f'{where}: FAR_RESULT_P merge must load the '
                          'derived body-P slot and merge/store the derived '
                          'caller-P slot: '
                          f'caller P is SP{slots["caller_p"] - slots["mpr6"]:+d} '
                          f'and body P SP{slots["body_p"] - slots["mpr6"]:+d} '
                          f'from the MPR6 slot, got {reads}, expected {expected}')
-    # Exactly one PLP, after the merge, and it is the return-path flag restore.
-    plps = [insn for insn in insns if insn[3] == 'plp']
+    # Exactly one PLP on the normal return path, after the merge, and it is
+    # the flag restore. A guarded dispatcher also has the reject stub's PLP;
+    # the stub starts at the branch target and is verified by _verify_sp_guard.
+    stub_start = min((target for _a, target in branch_edges), default=None)
+    path_insns = [insn for insn in insns
+                  if stub_start is None or insn[0] < stub_start]
+    plps = [insn for insn in path_insns if insn[3] == 'plp']
     restore_index = next(i for i, insn in enumerate(insns) if insn[0] == restore_addr)
     merge_end = insns[restore_index + len(merge_ops)][0]
     if len(plps) != 1 or plps[0][0] <= merge_end:
-        raise ValueError('slot $42 dispatcher: FAR_RESULT_P requires exactly one '
+        raise ValueError(f'{where}: FAR_RESULT_P requires exactly one '
                          'PLP after the merged-P store')
     if insns[-1][3] != 'rts':
-        raise ValueError('slot $42 dispatcher: FAR_RESULT_P return path must end in RTS')
+        raise ValueError(f'{where}: FAR_RESULT_P return path must end in RTS')
+
+
+def _verify_slot42_result_p(insns, jsr_body_addr, restore_addr) -> None:
+    """Backward-compatible $42 wrapper for _verify_result_p (host tests import it)."""
+    _verify_result_p(0x42, insns, jsr_body_addr, restore_addr)
 
 
 _STACK_PAGE_OPERAND_RE = re.compile(r'^\$21([0-9A-Fa-f]{2}),x$')
 
 
-def _verify_slot42_body_frame(bank0: bytes, dbg: dict, bank_bytes: bytes,
+def _verify_div_body_frame(bank0: bytes, dbg: dict, bank_bytes: bytes,
                               bank_dbg: dict, slot: int, body_start: int,
                               deadline=None) -> None:
-    """$42 body must take the divisor from, and put the remainder in, the
+    """A banked div body must take the divisor from, and put the remainder in, the
     PUBLIC caller frame, never the dispatcher's saved area.
 
-    The body is a bank4 copy of the stack-only MA_DIV16S routine. Its X after
+    The body is a banked copy of the stack-only MA_DIV16S ($42) or
+    MA_DIV16U ($43) routine. Its X after
     the pushes before TSX is `S_entry - base`, where `base` is the dispatcher's
     net push cost up to the body JSR plus the body's own pushes. The caller
     pushed divisor low then high before its JSR, so from the dispatcher entry S
@@ -2371,7 +2420,7 @@ def _verify_slot42_body_frame(bank0: bytes, dbg: dict, bank_bytes: bytes,
         # internal return slots, not caller argument bytes; touching them
         # would corrupt the body's own return path. (Generic stack-page
         # provenance helpers for these slots are #1183's responsibility;
-        # this is the local, explicit fail-closed check for $42.)
+        # this is the local, explicit fail-closed check for $42/$43.)
         for internal_name, internal_offset in (('body_jsr_return_lo', base - 5),
                                               ('body_jsr_return_hi', base - 4)):
             if 0 <= internal_offset <= 0xFF and offset == internal_offset:
@@ -2505,7 +2554,7 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
             prev = (mnemonic, operand)
             continue
         if mnemonic == 'sta':
-            if slot not in (0x34, 0x42):
+            if slot not in (0x34, 0x42, 0x43):
                 raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
                                  'STA not allowed in straight-line dispatcher')
             sta_count += 1
@@ -2609,8 +2658,9 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
                                 entry_min=entry_min)
     if tam_mpr_addrs:
         _verify_dispatcher_restore_epilogue(slot, insns, restore_addr)
-    if slot == 0x42:
-        _verify_slot42_result_p(insns, jsr_body_addr, restore_addr)
+    if slot in (0x42, 0x43):
+        _verify_result_p(slot, insns, jsr_body_addr, restore_addr,
+                         branch_edges)
     # Terminal span must be RTS; a terminal JSR/body call or any other
     # non-RTS span would fall off after the body returns (F1-RESIDUAL).
     last_addr, last_size = last_span
@@ -2678,7 +2728,7 @@ _SP_GUARD_PROBE_BYTES = 4
 # such operand block and keeps the default $FF, where the upper compare is the
 # WRAP threshold: X = $FC..$FF is exactly caller_SP $00..$03 (the 8-bit
 # subtraction wrapped).
-_SP_GUARD_CALLER_SP_MAX = {0x41: 0xFB, 0x44: 0xFF, 0x4F: 0xFB}
+_SP_GUARD_CALLER_SP_MAX = {0x41: 0xFB, 0x43: 0xFF, 0x44: 0xFF, 0x4F: 0xFB}
 
 
 def _sp_guard_max_x(slot: int) -> int:
@@ -3205,9 +3255,12 @@ def _run_ld65_for_bank(args: list, bank: int, deadline=None) -> None:
                 f'bank {bank} overflow: linker memory area overflow; '
                 f'code does not fit in one 8 KiB bank') from error
         if 'duplicate external' in text:
+            detail = next((line.strip() for line in
+                           ((error.stderr or '') + (error.stdout or '')).splitlines()
+                           if 'duplicate' in line.lower()), '')
             raise ValueError(
                 f'bank {bank} duplicate external definition: a bank body defines a '
-                'symbol that the bank0 shared-routine object already exports') from error
+                f'symbol that the bank0 shared-routine object already exports ({detail})') from error
         if 'unresolved external' in text:
             raise ValueError(
                 f'bank {bank} unresolved external: a bank body imports a symbol that '
@@ -3370,9 +3423,9 @@ def verify_multibank(bank0, bank1_or_data, data_or_dbg=None, dbg_or_overridden=N
                                 bank, banks, deadline=deadline)
         _verify_body_slot(bank_bytes, bank_dbg, slot, bank, spec['body_start'],
                           shared_bank0, banks, dbg, deadline=deadline)
-        if slot == 0x42:
-            _verify_slot42_body_frame(bank0, dbg, bank_bytes, bank_dbg, slot,
-                                      spec['body_start'], deadline=deadline)
+        if slot in (0x42, 0x43):
+            _verify_div_body_frame(bank0, dbg, bank_bytes, bank_dbg, slot,
+                                   spec['body_start'], deadline=deadline)
     # Generic linker: content-bound physical position verify.
     expected = {0: bank0}
     for b, (bb, _bd) in extra.items():
@@ -3419,9 +3472,18 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None,
     slots = load_slots()
     folder = src_root / "src" / "overrides"
     ov = {}
+    # Mapped slots are normally represented by their dispatcher, not their
+    # override. A residual override is still linked into bank0 when it defines
+    # a declared shared routine (e.g. $43's div16u_finish tail, reached by the
+    # banked $42/$43 bodies). It is NOT part of overridden_set: the API entry
+    # comes from the dispatcher.
+    mapped_shared = []
     for p in folder.glob("slot_*.s"):
         num = int(p.stem.removeprefix("slot_"), 16)
         if num in slots_info:
+            if exports_shared_routine(p.read_text(encoding="utf-8"),
+                                      map_dict['shared_names']):
+                mapped_shared.append(p)
             continue
         if profile_id == PROFILE_ID and num in EXPERIMENTAL_OVERRIDE_EXCLUSIONS:
             continue
@@ -3542,6 +3604,10 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None,
                       '-D', 'IPL_C4_MARKER_INVALIDATE'))
     for i in sorted(ov):
         _asm(ov[i], output / (ov[i].stem + ".o"))
+    # Distinct object names: the dispatcher below is slot_XX.o, so a mapped
+    # slot's residual shared-routine override must not reuse that name.
+    for path in sorted(mapped_shared):
+        _asm(path, output / (path.stem + "_shared.o"))
 
     # Dispatchers for map slots (assembled into bank0).
     for slot in map_slots:
@@ -3585,7 +3651,12 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None,
     # Build extra banks (one per map bank != 0).
     extra_banks = {}  # bank_num -> (bytes, dbg)
     for bank_num in sorted(int(k) for k in map_dict['banks'].keys() if str(k).isdigit() and int(k) != 0):
-        bank_slots = [s for s in map_slots if slots_info[s]['bank'] == bank_num]
+        # Bodies are linked in their DECLARED address order (body_start), so a
+        # later-added slot does not shift an existing body's address. The map
+        # body_start is verified against the linked label afterwards, so a
+        # stale value fails closed instead of silently reordering.
+        bank_slots = sorted((s for s in map_slots if slots_info[s]['bank'] == bank_num),
+                            key=lambda s: (slots_info[s]['body_start'], s))
         if bank_num in data_banks:
             # Data-only bank: no API body, dispatcher or execution target. The
             # ledger already refused any slot reference; link data alone here.

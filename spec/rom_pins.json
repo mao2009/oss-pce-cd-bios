@@ -13,14 +13,14 @@
         "variant": "main",
         "defines": []
       },
-      "sha256": "8059f52133865d8abbdb17547568ee18606460311a9e219b2bcecfe6714d3f10",
+      "sha256": "70d7ddb05d76a447cb47ce6509bfdb57dfde070f646087ffdeed97dd683675c6",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "python3 tools/build_rom.py --mode debug; build_ipl_loader_bios(original, out, sel=0x0109, mode='debug', variant='main', defines=())",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "Owner Round 44 integration ruling"
+        "reference": "Round 46 capacity-companion (\\$43 MA_DIV16U body to bank6, Issue #478, Ref #1020): rebuilt with the pinned toolchain; candidate pin pending Owner approval"
       }
     },
     {
@@ -48,14 +48,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "326cb89c323906cbfcc4005f14e99ca4292b75c4ae972b39d177342da1d25ad9",
+      "sha256": "bb66942e1b4a7f562f5cbd1ed45dd26e19729e879f66b6476f4f107c0255e5b7",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+        "reference": "Round 46 capacity-companion (\\$43 MA_DIV16U body to bank6, Issue #478, Ref #1020): rebuilt with the pinned toolchain; candidate pin pending Owner approval"
       }
     },
     {
@@ -83,14 +83,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "5091bda36f58606053fe5ed4166fbc1da5d93c76a1797addf73fd036f5dc43ba",
+      "sha256": "a049bfbef1178141847ec7981311d9cdfb91e5b6ac85fb3315f3d3cb0b5536a1",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+        "reference": "Round 46 capacity-companion (\\$43 MA_DIV16U body to bank6, Issue #478, Ref #1020): rebuilt with the pinned toolchain; candidate pin pending Owner approval"
       }
     },
     {
@@ -118,14 +118,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "766b9f2058c3a22e1c9aabd02b5373f1c710e1aae5cd593474240679a0c9bc1e",
+      "sha256": "cf4eb139507601ed5e2fe3fe9af1668856062cef7468181f7176092c8ebadee6",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+        "reference": "Round 46 capacity-companion (\\$43 MA_DIV16U body to bank6, Issue #478, Ref #1020): rebuilt with the pinned toolchain; candidate pin pending Owner approval"
       }
     },
     {
@@ -153,14 +153,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "72e7304ed5cb2db46c75a9f2700877b079fc3dfb04693242fc12a69ecf0dd119",
+      "sha256": "0ecfd4855cd79d62146f0e0e687af1b083bf9dd558f2dfad77de62e8d94f4b2f",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+        "reference": "Round 46 capacity-companion (\\$43 MA_DIV16U body to bank6, Issue #478, Ref #1020): rebuilt with the pinned toolchain; candidate pin pending Owner approval"
       }
     },
     {
@@ -188,14 +188,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "9734ae41abb88fdb7a197d5d2d8688e550e6923afd69497172512fb1ec9f4ef0",
+      "sha256": "4d8f17fb2e500fdd98d9461330dddb0daa215e7f8df4c1f2e1e3c738863662f8",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+        "reference": "Round 46 capacity-companion (\\$43 MA_DIV16U body to bank6, Issue #478, Ref #1020): rebuilt with the pinned toolchain; candidate pin pending Owner approval"
       }
     },
     {
@@ -223,14 +223,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "4844c98205bab51733babab142902c95b339df903ed4e28c048aa74987a025c5",
+      "sha256": "d145f4fe7ed984c4769028cd2d05346d3baa11cf99c3bddf7e2b9fcbd796975c",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+        "reference": "Round 46 capacity-companion (\\$43 MA_DIV16U body to bank6, Issue #478, Ref #1020): rebuilt with the pinned toolchain; candidate pin pending Owner approval"
       }
     },
     {
@@ -258,14 +258,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "3c3018670bb473632895560e3283408f173d190a8f802c81aaa2ed5d6614c144",
+      "sha256": "7b5d8850ecb227472fe36bbd4943aa655cf99245798a81fc339251de0393a276",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+        "reference": "Round 46 capacity-companion (\\$43 MA_DIV16U body to bank6, Issue #478, Ref #1020): rebuilt with the pinned toolchain; candidate pin pending Owner approval"
       }
     },
     {
@@ -293,14 +293,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "caad89d70ba2f40716c412957a189c72d8baf609d502079f8ebfddd8d77c7931",
+      "sha256": "3d65594c66634377e734d5cd267d15978d81b7e782df1f0dc4c38b67212179b2",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+        "reference": "Round 46 capacity-companion (\\$43 MA_DIV16U body to bank6, Issue #478, Ref #1020): rebuilt with the pinned toolchain; candidate pin pending Owner approval"
       }
     },
     {
@@ -328,14 +328,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "f2ef5b70c3ee2dd1b54f0f483798ba8e7e64bdae27045fd4def35410ea0f150c",
+      "sha256": "cc146b6ea2fe58a62fb3ebf83819f63af7c637974736d3630c402583836bc0ea",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+        "reference": "Round 46 capacity-companion (\\$43 MA_DIV16U body to bank6, Issue #478, Ref #1020): rebuilt with the pinned toolchain; candidate pin pending Owner approval"
       }
     },
     {
@@ -363,14 +363,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "f1fb4227be3e422dbd8bf53e9d30bf3b7a6326f28c1b2aafd7444b699f2507c8",
+      "sha256": "99e84394dda07e33891ce77c47dd06204801f85f03d29cf12c7e3d7aa2ad3c15",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+        "reference": "Round 46 capacity-companion (\\$43 MA_DIV16U body to bank6, Issue #478, Ref #1020): rebuilt with the pinned toolchain; candidate pin pending Owner approval"
       }
     },
     {
@@ -398,14 +398,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "978bbf6847d801bcdf59aab9889608402e01517110fde31b2c09b2e37c9d2734",
+      "sha256": "ececdc3100f2c390f44dbe5d62785828f734bac5fb8f3baa983b064c7fd17d1a",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+        "reference": "Round 46 capacity-companion (\\$43 MA_DIV16U body to bank6, Issue #478, Ref #1020): rebuilt with the pinned toolchain; candidate pin pending Owner approval"
       }
     },
     {
@@ -433,14 +433,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "d10b12141ba2097f5683e33ee29ee30e8b293788c7941b408f0f82a9850d66c9",
+      "sha256": "e5764f19606299d1b836e62973c68ae012debc9be23acc493066f679b492f2d4",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+        "reference": "Round 46 capacity-companion (\\$43 MA_DIV16U body to bank6, Issue #478, Ref #1020): rebuilt with the pinned toolchain; candidate pin pending Owner approval"
       }
     },
     {
@@ -468,14 +468,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "ca870e828d6b55d4f6d049f9898a54067e84d7ebd2125ec7557e080611dcae2b",
+      "sha256": "b9a395df43d0a541abb16d823e69f3bd9ef3aa5b94ab113be55c670c3c4c69d7",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+        "reference": "Round 46 capacity-companion (\\$43 MA_DIV16U body to bank6, Issue #478, Ref #1020): rebuilt with the pinned toolchain; candidate pin pending Owner approval"
       }
     },
     {
@@ -503,14 +503,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "75a9de0966c4021687a2cbdef4d47df8678779d34817712549d96d58a2f7b2e4",
+      "sha256": "c1c5d19be2b22507308021664d2a7efb1e0abc485b4ae77b09fa5848632cd2f6",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+        "reference": "Round 46 capacity-companion (\\$43 MA_DIV16U body to bank6, Issue #478, Ref #1020): rebuilt with the pinned toolchain; candidate pin pending Owner approval"
       }
     },
     {
@@ -538,14 +538,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "cf6a2f823297f1c3035bfea97091ea45a1c4518e1fef459d727835ed7ee136be",
+      "sha256": "73bbf838dc1d9f0a91ab85de490f635271c527c7dd97081cec562fe9904a9b3e",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+        "reference": "Round 46 capacity-companion (\\$43 MA_DIV16U body to bank6, Issue #478, Ref #1020): rebuilt with the pinned toolchain; candidate pin pending Owner approval"
       }
     },
     {
@@ -573,14 +573,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "1a953e9c9edb064f81ace0987d4d573537d5fcea5923628016ae6565ffa2501f",
+      "sha256": "87f56dca7c1e13ca71ea742f3b3b9d16d7f40b463bfb78258c17c89912930ab9",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+        "reference": "Round 46 capacity-companion (\\$43 MA_DIV16U body to bank6, Issue #478, Ref #1020): rebuilt with the pinned toolchain; candidate pin pending Owner approval"
       }
     },
     {
@@ -608,14 +608,14 @@
           "$2B": "experimental"
         }
       },
-      "sha256": "95f74fc5b81555e3db9dee7ae97ff41bc23a32760cfbac7acd3bd32d5b941bec",
+      "sha256": "57e1898474e3bb974958bdfc4298b9bf5851cd2250dd2688f317773f93fad21c",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, private_input=False, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=experimental, cd_2C=experimental, cd_2B=experimental)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+        "reference": "Round 46 capacity-companion (\\$43 MA_DIV16U body to bank6, Issue #478, Ref #1020): rebuilt with the pinned toolchain; candidate pin pending Owner approval"
       }
     }
   ]

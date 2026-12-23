@@ -377,6 +377,25 @@ def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT, d
         debug = mode == 'debug' or (src != generated and src in chosen.values())
         _bounded_run([ca65, str(src), '-o', str(obj), *(['-g'] if debug else [])], deadline=deadline, check=True)
         objects.append(obj)
+    # A mapped slot's residual override is still linked into bank0 when it
+    # defines a declared shared routine (the $43 div16u_finish tail). Same
+    # rule and object-name separation as build_multibank_experimental's ov
+    # gathering, so diagnostic re-links match the normal DEV bank0 bytes.
+    if __package__:
+        from .build_multibank_experimental import exports_shared_routine
+    else:
+        from build_multibank_experimental import exports_shared_routine
+    shared_names = [n for n in (map_dict or {}).get('shared_routines', {}).get('bank0', [])
+                    if isinstance(n, str) and not n.strip().lower().startswith('0x')]
+    for slot in sorted(map_slots):
+        src = chosen.get(slot)
+        if src is None or not src.is_file():
+            continue
+        if not exports_shared_routine(src.read_text(encoding='utf-8'), shared_names):
+            continue
+        obj = output / f"slot_{slot:02X}_shared.o"
+        _bounded_run([ca65, str(src), '-o', str(obj), '-g'], deadline=deadline, check=True)
+        objects.append(obj)
     # Assemble dispatchers for mapped slots (bank0).
     for slot in sorted(map_slots):
         disp = (root / "src" / "trampoline" / "multibank_dispatcher.s") if slot == 0x3F else (root / "src" / "trampoline" / f"multibank_dispatcher_{slot:02X}.s")

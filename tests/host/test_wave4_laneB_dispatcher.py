@@ -58,6 +58,7 @@ STACK_BOUNDS = {
     0x34: {"dispatcher_entry_min": 0x0A, "body_entry_min": 0x04},
     0x3F: {"dispatcher_entry_min": 0x0B, "body_entry_min": 0x05},
     0x42: {"dispatcher_entry_min": 0x0D, "body_entry_min": 0x07},
+    0x43: {"dispatcher_entry_min": 0x0D, "body_entry_min": 0x07},
     0x45: {"dispatcher_entry_min": 0x08, "body_entry_min": 0x02},
     0x44: {"dispatcher_entry_min": 0x07, "body_entry_min": 0x01},
     0x41: {"dispatcher_entry_min": 0x0A, "body_entry_min": 0x04},
@@ -453,13 +454,15 @@ class TestLaneBDispatcherSafety(unittest.TestCase):
         # the caller P after the MPR6 restore.
         allowed_sp_guard = allowed_base | {"bcc", "bcs", "cpx", "sec"}
         allowed_by_slot = {0x34: allowed_carry, 0x42: allowed_result_p,
+                           0x43: allowed_result_p | allowed_sp_guard,
                            0x41: allowed_sp_guard, 0x44: allowed_sp_guard,
                            0x4F: allowed_sp_guard}
         forbidden_base = {"sta", "stx", "sty", "cli", "brk", "rti",
                           "tia", "tdd", "tii", "tin", "tai"}
         forbidden_carry = {"stx", "sty", "cli", "brk", "rti",
                            "tia", "tdd", "tii", "tin", "tai"}
-        forbidden_by_slot = {0x34: forbidden_carry, 0x42: forbidden_carry}
+        forbidden_by_slot = {0x34: forbidden_carry, 0x42: forbidden_carry,
+                             0x43: forbidden_carry}
         with tempfile.TemporaryDirectory() as td:
             out = Path(td) / "mb"
             _build_multibank(out)
@@ -490,7 +493,7 @@ class TestLaneBDispatcherSafety(unittest.TestCase):
                     self.assertEqual(counts.get("sei"), 1)
                     # Guarded slots have the entry PLP plus the stub PLP.
                     self.assertEqual(counts.get("plp"),
-                                     2 if slot in (0x41, 0x44, 0x4F) else 1)
+                                     2 if slot in (0x41, 0x43, 0x44, 0x4F) else 1)
                     # #1173: the real dispatcher must pass the production
                     # stack-page operand bound ($2102/$2103,X after the switch).
                     tams = [insn[0] for insn in insns if insn[3] == "tam"]
