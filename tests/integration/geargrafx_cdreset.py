@@ -31,12 +31,16 @@ from geargrafx_cdread import (DEFAULT_REQUEST, LOADERS, Suite, halt_confirmation
 ASSERT_RST_LOAD = b"\xa9\x02\x8d\x04\x18"   # lda #$02 / sta $1804 (the reset assertion)
 
 
-def stripped_reset(payload: bytes) -> bytes:
+def stripped_reset(payload: bytes, symbols: dict) -> bytes:
     """Same ROM with the reset ASSERTION turned into NOPs; everything else (including the release) kept."""
-    if payload.count(ASSERT_RST_LOAD) != 1:
+    # Scope the search to the diagnostic body: other bank0 code (for example a
+    # linked API override that also pulses $1804) may contain the same sequence.
+    start, end = symbols["cd_entry"] - 0xE000, symbols["cd_reset_done"] - 0xE000
+    region = payload[start:end]
+    if region.count(ASSERT_RST_LOAD) != 1:
         raise ValueError("expected exactly one reset-assertion sequence in the CD_RESET diagnostic")
     patched = bytearray(payload)
-    at = payload.index(ASSERT_RST_LOAD) + 2
+    at = start + region.index(ASSERT_RST_LOAD) + 2
     patched[at:at + 3] = b"\xea\xea\xea"
     return bytes(patched)
 
@@ -84,7 +88,7 @@ def main():
         if len(eject["INJECT"]) != 2:
             raise ValueError("drive-abort injection was not applied to both cold and warm runs")
         # reset assertion removed: the reset judge MUST reject, the data path may still succeed
-        no_assert = suite.run(stripped_reset(payload))
+        no_assert = suite.run(stripped_reset(payload, symbols))
         check_success(no_assert, symbols, suite.disc, *DEFAULT_REQUEST)
         try:
             for run in no_assert["RUN"]:

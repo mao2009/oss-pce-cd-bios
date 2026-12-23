@@ -83,7 +83,7 @@ G5_REQUIRED_API_SLOTS = frozenset({0x02, 0x03, 0x24, 0x25, 0x2B, 0x2C, 0x35, 0x3
 # dispatchers that a bank0-only G5 image must not link). A slot present in
 # src/overrides that is neither required nor excludable is NEVER excluded
 # (fail safe): it keeps its real body in G5.
-G5_EXCLUDABLE_API_SLOTS = frozenset({0x33, 0x3F, 0x42, 0x44, 0x45, 0x47})
+G5_EXCLUDABLE_API_SLOTS = frozenset({0x01, 0x33, 0x3F, 0x42, 0x44, 0x45, 0x47})
 G5_PROFILE_ID = "g5-experimental"
 # Decision record (#1216, #1193, #1254, #1020):
 #   $42 MA_DIV16S: excludable from G5 builds. In the normal DEV multibank map
@@ -113,6 +113,11 @@ G5_PROFILE_ID = "g5-experimental"
 #     before this classification changed. The approval covers only this G5
 #     exclusion: it does not promote the ABI/JSR/DEV_CALLABLE status or
 #     release readiness.
+#   $01 CD_RESET: excludable from G5 builds (this round; DEV-only). The G5
+#     loader never calls the CD-ROM SCSI bus-reset service, so keeping its
+#     fallback stub makes every G5 image byte-identical to the pre-$01 build
+#     instead of re-pinning every G5 hash. The normal DEV ROM still links it;
+#     this exclusion changes no ABI/JSR/DEV_CALLABLE status.
 BANK_BYTES = 8192
 IMAGE_BYTES = 256 * 1024
 

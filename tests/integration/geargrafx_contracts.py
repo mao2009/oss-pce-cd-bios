@@ -16,7 +16,10 @@ from diagnostics import MPR, build_probe_images
 # bits are Z=1 and N=0 (LDY #0 is the last flag-setting instruction) and I=1 (the caller's SEI,
 # which the callee does not clear). Carry is not claimed to hold a value; instead carry-in vs
 # carry-out equality across the JSR/RTS is verified on the real core. See FLAG_* below.
-IMPLEMENTED_SLOTS = {0x1E: {'a': 0x11, 'x': 3, 'y': 0, 'sp': 255}}
+IMPLEMENTED_SLOTS = {
+    # DEV-only project contracts measured at the JSR probe entry (A=$11 X=$22 Y=$33).
+    0x1E: {'a': 0x11, 'x': 3, 'y': 0, 'sp': 255},
+}
 
 FLAG_CARRY, FLAG_ZERO, FLAG_INTERRUPT, FLAG_NEGATIVE = 0x01, 0x02, 0x04, 0x80
 

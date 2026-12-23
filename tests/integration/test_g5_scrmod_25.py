@@ -1185,7 +1185,14 @@ class Scrmod25Synthetic(unittest.TestCase):
         fb = self.syms_stub["api_slot_25"]
         self.assertEqual(tuple(tab_s), (0x4C, fb & 0xFF, (fb >> 8) & 0xFF))
         at_25 = 3 * 0x25
-        self.assertEqual(stub[at_25:at_25 + 3], self.normal[at_25:at_25 + 3])
+        # $25 stays a nonreturning stub in both images. Compare the
+        # stub pattern instead of a cross-image absolute address: adding a DEV
+        # body elsewhere legitimately shifts the api_slot_ table addresses.
+        for rom_bytes in (stub, self.normal):
+            target = int.from_bytes(rom_bytes[at_25 + 1:at_25 + 3], 'little')
+            self.assertEqual(rom_bytes[at_25], 0x4C)
+            self.assertEqual(rom_bytes[target - 0xE000:target - 0xE000 + 2],
+                             bytes((0xA2, 0x25)))
         # $02/$03/$33 wiring untouched on both images; $4A experimental on
         # the exp image (cd_4a="experimental"), stub on the stub image.
         for rom_bytes, syms in ((exp, self.syms), (stub, self.syms_stub)):
