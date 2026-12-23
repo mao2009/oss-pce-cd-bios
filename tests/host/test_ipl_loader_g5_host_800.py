@@ -178,8 +178,8 @@ class BootPathDifferentialTest(unittest.TestCase):
     def test_normal_dev_has_overrides_including_21_23_2D_32(self):
         ov = overrides(ROOT)
         # 26 pre-#1204 overrides + $33 EX_DSPOFF and $47 MA_ATNI (DEV-only
-        # OVERRIDES_HI bodies).
-        self.assertEqual(len(ov), 32)
+        # OVERRIDES_HI bodies) + $02 CD_BASE.
+        self.assertEqual(len(ov), 33)
         for slot in (0x21, 0x23, 0x2D, 0x32):
             self.assertIn(slot, ov, f"EX slot ${slot:02X} must be in normal DEV 23")
 
@@ -191,20 +191,14 @@ class BootPathDifferentialTest(unittest.TestCase):
                 self.assertEqual(_read_table_target(self.public_rom, slot),
                                  _read_table_target(self.normal, slot))
 
-    def test_public_loader_leaves_02_as_fallback_stub(self):
-        # $02 is NOT wired to a real body in the PUBLIC loader: its table entry
-        # points at its own LDX #$slot fallback (5 bytes). $03 is a DEV override
-        # now, so it is covered by test_public_loader_keeps_18_overrides.
-        for slot in (0x02,):
-            with self.subTest(slot=hex(slot)):
-                target = _read_table_target(self.public_rom, slot)
-                self.assertGreaterEqual(target, 0xE100)
-                off = target - 0xE000
-                self.assertEqual(self.public_rom[off:off + 2], bytes((0xA2, slot)))
-                # And the normal DEV ROM agrees (same stub layout).
-                ntarget = _read_table_target(self.normal, slot)
-                self.assertEqual(self.public_rom[off:off + 5],
-                                 self.normal[ntarget - 0xE000:ntarget - 0xE000 + 5])
+    def test_public_loader_keeps_02_wrapper(self):
+        # $02 is a linked DEV wrapper now, so the PUBLIC loader keeps the same
+        # table target as the normal DEV ROM (covered by
+        # test_public_loader_keeps_18_overrides); it is no longer a stub.
+        target = _read_table_target(self.public_rom, 0x02)
+        self.assertEqual(target, _read_table_target(self.normal, 0x02))
+        self.assertGreaterEqual(target, 0xE100)
+        self.assertLess(target, 0xF000)
 
     def test_public_loader_keeps_33_on_the_linked_overrides_hi_body(self):
         # $33 is a normal DEV override now (#1193): the PUBLIC loader keeps the
@@ -635,14 +629,14 @@ class IplLoaderG5BuilderTest(unittest.TestCase):
         self.assertTrue(set(diff) <= windows,
                         f"API-area diff outside three windows: {[hex(i) for i in diff if i not in windows][:8]}")
         for name in ("slot02", "slot33", "slot03"):
-            window = {"slot02": set(range(self.manifest["labels"]["api_slot_02"] - 0xE000,
-                                          self.manifest["labels"]["api_slot_02"] - 0xE000 + 5)),
+            window = {"slot02": set(range(3 * 0x02, 3 * 0x02 + 3)),
                       "slot33": set(range(3 * 0x33, 3 * 0x33 + 3)),
                       "slot03": set(range(3 * 0x03, 3 * 0x03 + 3))}[name]
             self.assertTrue(set(diff) & window, f"{name} window took no effect")
 
     def test_wired_entries_are_jmp_to_boot(self):
-        for slot, key in ((0x03, "cd_read_link_entry"),
+        for slot, key in ((0x02, "cd_base_proto_entry"),
+                          (0x03, "cd_read_link_entry"),
                           (0x33, "experimental_slot_33")):
             with self.subTest(slot=hex(slot)):
                 at = 3 * slot
@@ -650,14 +644,6 @@ class IplLoaderG5BuilderTest(unittest.TestCase):
                 target = self.g5[at + 1] | (self.g5[at + 2] << 8)
                 self.assertEqual(target, self.manifest["labels"][key])
                 self.assertGreaterEqual(target, 0xF000)
-        # Slot $02 keeps the documented two-stage wiring.
-        at = 3 * 0x02
-        self.assertEqual(self.g5[at], 0x4C)
-        stage1 = self.g5[at + 1] | (self.g5[at + 2] << 8)
-        self.assertEqual(stage1, self.manifest["labels"]["api_slot_02"])
-        proto = self.manifest["labels"]["cd_base_proto_entry"]
-        second = bytes(self.g5[stage1 - 0xE000:stage1 - 0xE000 + 5])
-        self.assertEqual(second, bytes((0x4C, proto & 0xFF, (proto >> 8) & 0xFF, 0xEA, 0xEA)))
 
     def test_eighteen_overrides_kept_and_4a_stub(self):
         # Baseline excludes the same slots as the G5 build: every other

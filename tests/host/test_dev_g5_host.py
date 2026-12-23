@@ -91,37 +91,31 @@ class DevG5ProfileHostTests(unittest.TestCase):
         # #1241 fail-closed stubs legitimately shift the whole API area.
         # Here the wiring must still take effect and nothing at or above the
         # probe overlay ($E800) or in BOOT ($F000+) may move.
-        slot02 = self.manifest["labels"]["api_slot_02"] - 0xE000
-        windows = (set(range(slot02, slot02 + 5))
+        # $02 is now a linked DEV wrapper, so G5 redirects its TABLE entry
+        # (3 bytes at $E006) instead of patching the old 5-byte fallback stub.
+        windows = (set(range(3 * 0x02, 3 * 0x02 + 3))
                    | set(range(3 * 0x33, 3 * 0x33 + 3))
                    | set(range(3 * 0x03, 3 * 0x03 + 3)))
         self.assertTrue(diff, "G5 wiring must take effect (no silent no-op)")
         self.assertTrue(set(diff) <= set(range(0x800)),
                         f"API-area diff outside $E000-$E7FF: {[hex(i) for i in diff if i >= 0x800][:8]}")
-        for window in (set(range(slot02, slot02 + 5)),
+        for window in (set(range(3 * 0x02, 3 * 0x02 + 3)),
                        set(range(3 * 0x33, 3 * 0x33 + 3)),
                        set(range(3 * 0x03, 3 * 0x03 + 3))):
             self.assertTrue(set(diff) & window, "a wiring window took no effect")
 
     def test_wired_entries_are_jmp_to_boot(self):
-        # Slots $03/$33: direct table JMP to the BOOT body. Slot $02 keeps the
-        # documented two-stage wiring (table -> api_slot_02 -> JMP proto+NOPs).
-        for slot, name in ((0x03, "cd_read_link_entry"), (0x33, "experimental_slot_33")):
+        # Slots $02/$03/$33: direct table JMP to the BOOT body. $02 used to be
+        # a two-stage patch of its fallback stub, but it is now a linked DEV
+        # wrapper, so G5 redirects the table entry like $03.
+        for slot, name in ((0x02, "cd_base_proto_entry"), (0x03, "cd_read_link_entry"),
+                           (0x33, "experimental_slot_33")):
             at = 3 * slot
             self.assertEqual(self.g5[at], 0x4C, f"slot ${slot:02X} entry is not JMP")
             target = self.g5[at + 1] | (self.g5[at + 2] << 8)
             self.assertEqual(target, self.manifest["labels"][name])
             self.assertGreaterEqual(target, 0xF000)
             self.assertLess(target, 0xFFF6)
-        at = 3 * 0x02
-        self.assertEqual(self.g5[at], 0x4C)
-        stage1 = self.g5[at + 1] | (self.g5[at + 2] << 8)
-        self.assertEqual(stage1, self.manifest["labels"]["api_slot_02"])
-        proto = self.manifest["labels"]["cd_base_proto_entry"]
-        second = bytes(self.g5[stage1 - 0xE000:stage1 - 0xE000 + 5])
-        self.assertEqual(second, bytes((0x4C, proto & 0xFF, (proto >> 8) & 0xFF, 0xEA, 0xEA)))
-        self.assertGreaterEqual(proto, 0xF000)
-        self.assertLess(proto, 0xFFF6)
 
     def test_eighteen_overrides_kept(self):
         # Fail-closed bank-dispatched slots (#1241) are intentionally stubs,
@@ -181,8 +175,8 @@ class DevG5ProfileHostTests(unittest.TestCase):
         self.assertEqual(profile["profile"], "g5-experimental")
         self.assertEqual(profile["normal_dev_rom_sha256"], hashlib.sha256(self.normal).hexdigest())
         # 26 pre-#1204 overrides + $33 EX_DSPOFF and $47 MA_ATNI (OVERRIDES_HI)
-        # + $01 CD_RESET and $03 CD_READ (DEV-only bodies).
-        self.assertEqual(profile["normal_dev_overrides"], 32)
+        # + $01 CD_RESET and $03 CD_READ (DEV-only bodies) + $02 CD_BASE.
+        self.assertEqual(profile["normal_dev_overrides"], 33)
         self.assertEqual(profile["experimental_slots"], ["$02", "$03", "$33"])
         # The G5 entry point always passes the derived fail-closed set to the
         # generic experimental builder (whose fail_closed_slots=None path is
@@ -230,8 +224,8 @@ class DevG5ProfileHostTests(unittest.TestCase):
         self.assertEqual(len(self.normal), build_rom.IMAGE_BYTES)
         self.assertEqual(len(self.g5), build_rom.IMAGE_BYTES)
         # 26 pre-#1204 overrides + $33 EX_DSPOFF and $47 MA_ATNI (OVERRIDES_HI)
-        # + $01 CD_RESET and $03 CD_READ (DEV-only bodies).
-        self.assertEqual(profile["normal_dev_overrides"], 32)
+        # + $01 CD_RESET and $03 CD_READ (DEV-only bodies) + $02 CD_BASE.
+        self.assertEqual(profile["normal_dev_overrides"], 33)
         self.assertEqual(profile["normal_dev_overrides"], len(build_rom.overrides(ROOT)))
         self.assertEqual(profile["experimental_slots"], ["$02", "$03", "$33"])
         self.assertFalse(profile["release_eligible"])

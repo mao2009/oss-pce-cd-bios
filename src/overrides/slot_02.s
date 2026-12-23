@@ -9,10 +9,14 @@
 ; signature check ($5A at $D000) distinguishes the two. When bank2 is absent
 ; the wrapper returns error 9 instead of executing padding.
 ;
-; Required behavior shape (33 B measured):
-;   php; tma #$40; pha; sei; lda #2; tam #$40; lda $D000; cmp #$5A;
-;   bne @absent; jsr $C800; @restore: pha; tsx; lda $0102,x; tam #$40;
-;   pla; plp; rts; @absent: lda #9; bra @restore
+; Required behavior shape (32 B measured):
+;   php; phx; tma #$40; tax; sei; lda #2; tam #$40; lda $D000; cmp #$5A;
+;   bne @absent; jsr $C800; @restore: pha; txa; tam #$40; pla; plx; plp;
+;   rts; @absent: lda #9; bra @restore
+;
+; The original MPR6 is held in X across the call (PHX/PLX preserve the caller's
+; X); no RAM scratch and no stack-page assumption is used. The body contract
+; requires X to be preserved, which the CD_BASE body does (PHX/PLX).
 .setcpu "huc6280"
 .segment "OVERRIDES"
 .export api_slot_02
@@ -25,8 +29,9 @@ ERR_BANK_ABSENT = 9
 
 api_slot_02:
     php
+    phx
     tma #$40
-    pha
+    tax
     sei
     lda #CD_BASE_BANK
     tam #$40
@@ -36,10 +41,10 @@ api_slot_02:
     jsr CD_BASE_ENTRY
 @restore:
     pha
-    tsx
-    lda $0102,x
+    txa
     tam #$40
     pla
+    plx
     plp
     rts
 @absent:
