@@ -13,14 +13,14 @@
         "variant": "main",
         "defines": []
       },
-      "sha256": "dc3c13ce2e324a81495731ca7d656193081cd584af63eb67d5879637af42a587",
+      "sha256": "b8cf94766941751678d70d6c8929a9daf18cbc5fdb86f01d387c961ea7c525e8",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "python3 tools/build_rom.py --mode debug; build_ipl_loader_bios(original, out, sel=0x0109, mode='debug', variant='main', defines=())",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "Round 48 lane B continuation task (branch round48/02-link): re-pinned for the linked $02 CD_BASE override + G5 table redirect; Owner ratification of these values required before merge"
+        "reference": "Round 49 integration of $02 CD_BASE + $4A EX_MEMOPEN (branch round49/supervisor); deterministic rebuild; Owner ratification required before merge"
       }
     },
     {

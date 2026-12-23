@@ -26,7 +26,7 @@ class G5MinimalContractTests(unittest.TestCase):
     def test_constants(self):
         self.assertNotIn(0x33, build_rom.G5_REQUIRED_API_SLOTS)
         self.assertEqual(build_rom.G5_EXCLUDABLE_API_SLOTS,
-                         frozenset({0x01, 0x33, 0x3F, 0x42, 0x44, 0x45, 0x47}))
+                         frozenset({0x01, 0x33, 0x3F, 0x42, 0x44, 0x45, 0x47, 0x4A}))
         self.assertNotIn(0x42, build_rom.G5_REQUIRED_API_SLOTS)
         for slot in (0x3F, 0x44, 0x45):
             self.assertNotIn(slot, build_rom.G5_REQUIRED_API_SLOTS)

@@ -268,8 +268,8 @@ class SpecContractConsistencyTests(unittest.TestCase):
         data = json.loads(SPEC.read_text(encoding="utf-8"))
         implemented = [s for s in data["slots"] if s.get("implementation")]
         # Re-pinned for the linked $02 CD_BASE override + G5 table redirect.
-        self.assertEqual(len(implemented), 33)
-        self.assertEqual(len(data["slots"]) - len(implemented), 48)
+        self.assertEqual(len(implemented), 34)
+        self.assertEqual(len(data["slots"]) - len(implemented), 47)
 
 
 if __name__ == "__main__":

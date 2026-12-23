@@ -225,14 +225,14 @@ class FailClosedTests(unittest.TestCase):
     def test_counts_are_separate_and_current(self):
         s = dev.summary(base(), OVERRIDES)
         # Re-pinned for the linked $02 CD_BASE override + G5 table redirect (33/48/0).
-        self.assertEqual((33, 48, 0), (s["dev_rom_callable"], s["dev_rom_unimplemented"], s["owner_approved"]))
+        self.assertEqual((34, 47, 0), (s["dev_rom_callable"], s["dev_rom_unimplemented"], s["owner_approved"]))
 
     def test_owner_approval_is_counted_apart_from_implementation(self):
         ledger = base()
         entry(ledger, 0x10)["approval"] = {"approved_by": "owner", "review_ref": "x"}
         s = dev.summary(ledger, OVERRIDES)
         # Re-pinned for the linked $02 CD_BASE override + G5 table redirect (33/1/0).
-        self.assertEqual((33, 1, 0), (s["dev_rom_callable"], s["owner_approved"], s["dev_callable_approved"]))
+        self.assertEqual((34, 1, 0), (s["dev_rom_callable"], s["owner_approved"], s["dev_callable_approved"]))
 
     def test_malformed_ledgers_are_rejected(self):
         for mutate in (

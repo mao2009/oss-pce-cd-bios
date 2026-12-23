@@ -270,7 +270,7 @@ class G5BankDispatchSafetyTests(unittest.TestCase):
         self.assertEqual(derived & G5_EXCLUDABLE_API_SLOTS,
                          frozenset({0x3F, 0x42, 0x44, 0x45}))
         self.assertEqual(G5_EXCLUDABLE_API_SLOTS - derived,
-                         frozenset({0x01, 0x33, 0x47}))
+                         frozenset({0x01, 0x33, 0x47, 0x4A}))
 
     def test_other_stub_entries_reject_with_the_correct_slot(self):
         """Normal regression: the real reject path is an exact stub, not "no dispatcher".
