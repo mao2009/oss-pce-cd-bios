@@ -31,8 +31,8 @@ class LedgerTests(unittest.TestCase):
 
     def test_counts_separate_dev_rom_from_approval(self):
         summary = dev.summary(base(), OVERRIDES)
-        # Re-pinned for the linked $02 CD_BASE override + G5 table redirect: 33 DEV ROM bodies, still 0 approved.
-        self.assertEqual(33, summary["dev_rom_callable"])
+        # Re-pinned for the integrated $02 CD_BASE + $4A EX_MEMOPEN overrides: 34 DEV ROM bodies, still 0 approved.
+        self.assertEqual(34, summary["dev_rom_callable"])
         self.assertEqual(0, summary["dev_callable_approved"])
         self.assertEqual(0, summary["abi_verified"])
         self.assertIs(False, summary["release_eligible"])
