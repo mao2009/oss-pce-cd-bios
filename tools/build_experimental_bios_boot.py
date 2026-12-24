@@ -9,7 +9,7 @@ and payload-handoff diagnostics. It does not parse a TOC and does not consume pr
 Unified REAL processing (experimental image only; normal DEV ROM untouched):
   slot $02: api_slot_02 (5-byte fallback LDX #$02; JMP api_unimplemented, or
     the linked slot_02 override prologue php;phx;tma #$40;tax under the
-    table-identity + OVERRIDES-range guards in _patch_slot02_to_proto) is
+    table-identity + range guards in _patch_slot02_to_proto) is
     replaced by JMP cd_base_proto_entry + NOP pad (src/cd_base_proto.s, Agent A).
   slot $33: the $E099 table entry is redirected from the linked nonreturning $33
     fallback stub to the BOOT-region experimental_slot_33 body
@@ -70,7 +70,9 @@ _PROTO_PATCH_LABELS = ("api_slot_02", "api_unimplemented", "cd_base_proto_entry"
 # php; phx; tma #$40; tax), so api_slot_02 no longer carries the 5-byte
 # fallback. The patch accepts that prologue ONLY with table-target identity
 # (the $E006 table entry must jump to api_slot_02) and only inside the
-# OVERRIDES range below the $E800 probe overlay -- the slot-$33 precedent in
+# $E100-$E7FF region below the $E800 probe overlay (FALLBACK starts at
+# $E100; OVERRIDES has no fixed start, following FALLBACK) -- the slot-$33
+# precedent in
 # tools/build_slot02_return_loader.py patch_preview, adapted from
 # OVERRIDES_HI to OVERRIDES (slot_02.s links into OVERRIDES, not the HI tail).
 _SLOT02_OVERRIDE_BEFORE = bytes((0x08, 0xDA, 0x43, 0x40, 0xAA))
@@ -257,8 +259,8 @@ def _patch_slot02_to_proto(bank: bytes, slot02_addr: int, unimpl_addr: int, prot
     The pre-patch 5 bytes must be either the fallback sequence
     (LDX #$02; JMP api_unimplemented) or the linked slot_02 override
     prologue (php; phx; tma #$40; tax), the latter only when the $E006
-    table entry jumps to slot02_addr and slot02_addr sits in OVERRIDES
-    below the $E800 probe overlay. Any other bytes refuse.
+    table entry jumps to slot02_addr and slot02_addr sits in the
+    $E100-$E7FF region below the $E800 probe overlay. Any other bytes refuse.
     """
     for name, addr in (("api_slot_02", slot02_addr), ("api_unimplemented", unimpl_addr),
                         ("cd_base_proto_entry", proto_addr)):
@@ -282,7 +284,7 @@ def _patch_slot02_to_proto(bank: bytes, slot02_addr: int, unimpl_addr: int, prot
             raise ValueError(f"api_slot_02 target ${slot02_addr:04X} is not the "
                              f"table target ${table_target:04X}")
         if not (0xE100 <= slot02_addr and slot02_addr + SLOT02_PATCH_LEN <= _OVERRIDES_END):
-            raise ValueError(f"api_slot_02 ${slot02_addr:04X} is outside the OVERRIDES range "
+            raise ValueError(f"api_slot_02 ${slot02_addr:04X} is outside the $E100-$E7FF range below the $E800 overlay "
                              f"($E100-${_OVERRIDES_END - 1:04X}); refusing override-prologue patch")
     elif actual != before:
         raise ValueError(f"pre-patch bytes at ${slot02_addr:04X} are not the slot-02 fallback sequence")

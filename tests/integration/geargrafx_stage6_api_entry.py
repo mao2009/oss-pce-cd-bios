@@ -13,9 +13,10 @@ measures the next boundary without inventing API behavior:
        -> write the sentinels only if the call returned
        -> bra self
 
-- $1E (EX_GETVER) is the positive control: the DEV body returns, so the
-  sentinels are written. This proves API dispatch works after the handoff.
-- $02, $4A and $1D are currently fail-closed stubs. The expected result is a
+- $1E (EX_GETVER) and $02 (CD_BASE) are the positive controls: the DEV
+  bodies return, so the sentinels are written. This proves API dispatch
+  works after the handoff.
+- $4A and $1D are currently fail-closed stubs. The expected result is a
   confirmed halt at `api_unimplemented` with X == slot, the sentinels still
   clear and the IPL result block showing a clean launch (code 0 / stage 8).
 
