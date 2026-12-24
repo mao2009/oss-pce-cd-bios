@@ -7,7 +7,9 @@ original synthetic CUE's INDEX 01), then reuses this repository's synthetic-only
 and payload-handoff diagnostics. It does not parse a TOC and does not consume private ROM media.
 
 Unified REAL processing (experimental image only; normal DEV ROM untouched):
-  slot $02: api_slot_02 fallback (5 bytes: LDX #$02; JMP api_unimplemented) is
+  slot $02: api_slot_02 (5-byte fallback LDX #$02; JMP api_unimplemented, or
+    the linked slot_02 override prologue php;phx;tma #$40;tax under the
+    table-identity + OVERRIDES-range guards in _patch_slot02_to_proto) is
     replaced by JMP cd_base_proto_entry + NOP pad (src/cd_base_proto.s, Agent A).
   slot $33: the $E099 table entry is redirected from the linked nonreturning $33
     fallback stub to the BOOT-region experimental_slot_33 body
@@ -59,11 +61,21 @@ REQUIRED = ("experimental_bios_reset", "experimental_bios_init", "experimental_b
              "cd_base_proto_entry", "experimental_slot_33", "cd_read_link_entry",
              CR_TAIL_ENTRY, CR_REJECT_ENTRY)
 # Experimental slot-$02 wiring (Agent A, this image only; normal ROM untouched).
-# api_slot_02 fallback (5 bytes: LDX #$02; JMP api_unimplemented) is replaced by
-# JMP cd_base_proto_entry + NOP pad. NOT a genuine ABI, NOT compatible,
-# release_eligible=False.
+# api_slot_02 (fallback or linked override prologue; see _SLOT02_OVERRIDE_BEFORE)
+# is replaced by JMP cd_base_proto_entry + NOP pad. NOT a genuine ABI, NOT
+# compatible, release_eligible=False.
 SLOT02_PATCH_LEN = 5
 _PROTO_PATCH_LABELS = ("api_slot_02", "api_unimplemented", "cd_base_proto_entry")
+# Slot $02 is now a linked DEV override (src/overrides/slot_02.s, PR #1340:
+# php; phx; tma #$40; tax), so api_slot_02 no longer carries the 5-byte
+# fallback. The patch accepts that prologue ONLY with table-target identity
+# (the $E006 table entry must jump to api_slot_02) and only inside the
+# OVERRIDES range below the $E800 probe overlay -- the slot-$33 precedent in
+# tools/build_slot02_return_loader.py patch_preview, adapted from
+# OVERRIDES_HI to OVERRIDES (slot_02.s links into OVERRIDES, not the HI tail).
+_SLOT02_OVERRIDE_BEFORE = bytes((0x08, 0xDA, 0x43, 0x40, 0xAA))
+_SLOT02_TABLE = 3 * 0x02
+_OVERRIDES_END = 0xE800  # $E800-$EFFF probe overlay start (bank0.cfg)
 # Experimental slot-$33 wiring (Agent B, Issue #61; this image only; normal ROM
 # keeps its nonreturning stub because OVERRIDES ends at $E7FB, 5 bytes below the
 # $E800 probe overlay). The $E099 table entry (file offset 3*$33, table starts
@@ -240,7 +252,14 @@ def _experimental_boot_units(selected):
 
 
 def _patch_slot02_to_proto(bank: bytes, slot02_addr: int, unimpl_addr: int, proto_addr: int) -> bytes:
-    """Return bank with api_slot_02 fallback replaced by JMP proto+NOPs. Fail-closed."""
+    """Return bank with api_slot_02 replaced by JMP proto+NOPs. Fail-closed.
+
+    The pre-patch 5 bytes must be either the fallback sequence
+    (LDX #$02; JMP api_unimplemented) or the linked slot_02 override
+    prologue (php; phx; tma #$40; tax), the latter only when the $E006
+    table entry jumps to slot02_addr and slot02_addr sits in OVERRIDES
+    below the $E800 probe overlay. Any other bytes refuse.
+    """
     for name, addr in (("api_slot_02", slot02_addr), ("api_unimplemented", unimpl_addr),
                         ("cd_base_proto_entry", proto_addr)):
         if type(addr) is not int or not 0xE000 <= addr <= 0xFFFF:
@@ -253,7 +272,19 @@ def _patch_slot02_to_proto(bank: bytes, slot02_addr: int, unimpl_addr: int, prot
     if off + SLOT02_PATCH_LEN > len(bank):
         raise ValueError("api_slot_02 offset outside bank")
     before = bytes((0xA2, 0x02, 0x4C, unimpl_addr & 0xFF, (unimpl_addr >> 8) & 0xFF))
-    if bytes(bank[off:off + SLOT02_PATCH_LEN]) != before:
+    actual = bytes(bank[off:off + SLOT02_PATCH_LEN])
+    if actual == _SLOT02_OVERRIDE_BEFORE:
+        if _SLOT02_TABLE + 3 > len(bank) or bank[_SLOT02_TABLE] != 0x4C:
+            raise ValueError(f"slot-$02 table entry at ${0xE000 + _SLOT02_TABLE:04X} is not JMP abs; "
+                             "refusing to patch the override prologue")
+        table_target = bank[_SLOT02_TABLE + 1] | (bank[_SLOT02_TABLE + 2] << 8)
+        if slot02_addr != table_target:
+            raise ValueError(f"api_slot_02 target ${slot02_addr:04X} is not the "
+                             f"table target ${table_target:04X}")
+        if not (0xE100 <= slot02_addr and slot02_addr + SLOT02_PATCH_LEN <= _OVERRIDES_END):
+            raise ValueError(f"api_slot_02 ${slot02_addr:04X} is outside the OVERRIDES range "
+                             f"($E100-${_OVERRIDES_END - 1:04X}); refusing override-prologue patch")
+    elif actual != before:
         raise ValueError(f"pre-patch bytes at ${slot02_addr:04X} are not the slot-02 fallback sequence")
     after = bytes((0x4C, proto_addr & 0xFF, (proto_addr >> 8) & 0xFF, 0xEA, 0xEA))
     patched = bytearray(bank)
