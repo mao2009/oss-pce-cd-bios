@@ -129,10 +129,13 @@ class Observation:
     return_proven: bool
     abort: str | None
     return_kind: str | None = None
+    error_code: str | None = None
 
     def __post_init__(self) -> None:
         if self.return_kind is not None and self.return_kind not in RETURN_KINDS:
             raise ValueError("return_kind must be None, RTS or RTI")
+        if self.error_code is not None and (type(self.error_code) is not str or not self.error_code):
+            raise ValueError("error_code must be None or a non-empty str")
 
 
 @runtime_checkable
