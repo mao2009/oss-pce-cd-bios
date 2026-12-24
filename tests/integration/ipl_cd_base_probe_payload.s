@@ -12,6 +12,9 @@ TOC_RES = $3F60
 
 payload_entry:
     lda #$04            ; P byte: I=1, T=0 (contract precondition)
+.ifdef T1
+    lda #$44            ; P byte: I=1, T=1 (CR62-01 characterization only)
+.endif
     pha
     plp
     ldx #$00            ; clear record buffer PRES..PRES+15

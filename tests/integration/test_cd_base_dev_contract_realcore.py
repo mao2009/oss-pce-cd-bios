@@ -114,6 +114,24 @@ class CdBaseDevContractRealCoreTests(unittest.TestCase):
         self.assertEqual(rec[6:11], bytes((0xC0, 0xC1, 0xC2, 0x00, 0x00)),
                          "error path wrote recbase state")
 
+    def test_t1_characterization_only(self):
+        # CR62-01: T=1 is OUT OF CONTRACT. Characterization only: record what
+        # the pinned core actually does (HuC6280 memory-to-memory mode may
+        # redirect accumulator immediates after PLP to zero-page). No
+        # contract values are asserted beyond reaching the payload halt.
+        rec = self._run("t1", ["-DTOC_STATE=0", "-DLBA_HI=1", "-DLBA_MID=0x23",
+                               "-DLBA_LO=0x45", "-DT1"])
+        print(f"T1_CHARACTERIZATION A=${rec[0]:02X} P=${rec[1]:02X} "
+              f"X=${rec[2]:02X} Y=${rec[3]:02X} recbase={rec[6:11].hex()}")
+        # Pinned-core characterization snapshot (2026-12-24): SET consumed by
+        # the JSR T-latch, body/wrapper entered with T=0, caller T restored
+        # by PLP ($56: T=1 preserved, I=1, Z=1, C=0). This does NOT make T=1
+        # supported: mid-stream T=1 remains out of contract per
+        # docs/10-ad-reset-contract.md (memory-to-memory redirection).
+        self.assertEqual(rec[0], 0x00)
+        self.assertEqual(rec[1] & 0x40, 0x40, "caller T=1 not restored by PLP")
+        self.assertEqual(rec[6:11], bytes((0x01, 0x23, 0x45, 0xA5, 0x01)))
+
     def test_bank2_absent_refuses_with_error9(self):
         rom = bytearray(self.rom_bytes)
         self.assertEqual(rom[SIG_OFFSET], 0x5A, "signature offset assumption wrong")
