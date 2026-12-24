@@ -19,8 +19,24 @@
 ; same C/N/Z contract the body produced.
 ;
 ; The original MPR6 is held in X across the call (PHX/PLX preserve the caller's
-; X); no RAM scratch and no stack-page assumption is used. The body contract
-; requires X to be preserved, which the CD_BASE body does (PHX/PLX).
+; X); no RAM scratch is used. The body contract requires X to be preserved,
+; which the CD_BASE body does (PHX/PLX).
+;
+; Preconditions (CR60-03; caller obligations, NOT checked here): entry pushes
+; (PHP/PHX, then the body's PHP/PHX/PHY and JSR return address) write the
+; stack unconditionally, before any validation can run -- so a valid stack
+; in writable RAM is assumed, in the stack page's mapped window and, for the
+; body's $2400-$240C state writes, with MPR1 mapping work RAM ($F8; contract
+; CD_BASE_DEV_V1). No safe refusal is possible once entry is reached: if
+; those preconditions do not hold, the pushes/writes themselves are the
+; hazard. The bank2-absent path (signature != $5A) refuses with error 9 and
+; performs no body call; its pushes are balanced by the restore path, but it
+; still relies on the same stack validity. IRQ state: SEI masks interrupts
+; before the MPR6 switch, and caller I is restored by PLP only after MPR6
+; has been restored. T flag: PLP restores the caller's whole P (incl. T);
+; the instructions after PLP here and in the body (CMP/PHA/TXA/TAM/PLA/PLX/
+; ORA/BEQ/SEC/CLC/RTS) contain no T-sensitive transfer, so execution does
+; not depend on T, but the contract precondition T=0 is retained.
 .setcpu "huc6280"
 .segment "OVERRIDES"
 .export api_slot_02

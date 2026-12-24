@@ -461,6 +461,9 @@ cr_delay:
 
 ; CD_BASE DEV body (slot $02) in bank2 CBASE segment (Round 48 lane B).
 ; Project-defined contract CD_BASE_DEV_V1. NOT reference ABI.
+; Preconditions (enforced by caller/wrapper contract, not checked here):
+; valid stack in work RAM and MPR1 = work RAM window for the $2400 state
+; writes. Entry PHP/PHX/PHY push before any validation; see slot_02.s.
 .setcpu "huc6280"
 .segment "CBASE"
 .export cd_base_entry

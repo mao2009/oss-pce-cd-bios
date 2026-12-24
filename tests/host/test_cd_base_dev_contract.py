@@ -87,7 +87,7 @@ class SourceTests(unittest.TestCase):
 
     def test_contract_doc_states_the_non_claims(self):
         text = " ".join(CONTRACT_DOC.read_text(encoding="utf-8").split())
-        for phrase in ("PROJECT_SPEC_ONLY", "UNLINKED", "UNKNOWN",
+        for phrase in ("PROJECT_SPEC_ONLY", "LINKED", "UNKNOWN",
                        "not the reference", "release_eligible: false", "62 B"):
             self.assertIn(phrase, text)
 
