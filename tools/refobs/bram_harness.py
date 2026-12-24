@@ -133,6 +133,13 @@ class SyntheticBramIsolation:
         self._violations = 0
         self._aborted = False
 
+    def restore_buffer(self) -> None:
+        """Restore only the BRAM contents (abnormal termination safety).
+
+        Access log and violation count are preserved.
+        """
+        self._buffer = bytearray(self._initial)
+
     def verify_unchanged(self) -> bool:
         return bytes(self._buffer) == self._initial
 
@@ -154,6 +161,6 @@ class SyntheticBramIsolation:
 
     def __exit__(self, exc_type, exc, tb) -> bool:
         if exc_type is not None:
-            self.reset()
+            self.restore_buffer()
             self._aborted = True
         return False  # do not swallow

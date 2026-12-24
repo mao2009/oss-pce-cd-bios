@@ -57,11 +57,28 @@ class TestSyntheticBramIsolation(unittest.TestCase):
         self.assertTrue(self.h.aborted)
         self.assertTrue(self.h.verify_unchanged())
 
+    def test_abnormal_termination_preserves_log_and_violations(self):
+        try:
+            with self.h:
+                self.h.read(4, 1)
+                try:
+                    self.h.read(0, 1)
+                except IsolationViolation:
+                    pass
+                raise RuntimeError("boom")
+        except RuntimeError:
+            pass
+        self.assertTrue(self.h.aborted)
+        self.assertTrue(self.h.verify_unchanged())
+        r = self.h.report()
+        self.assertEqual(r.reads, 1)
+        self.assertEqual(r.violations, 1)
+
     def test_normal_context_no_abort(self):
         with self.h:
             self.h.read(4, 1)
         self.assertFalse(self.h.aborted)
-        self.assertTrue(self.h.verify_unchanged() is False or True)
+        self.assertTrue(self.h.verify_unchanged())
 
     def test_report_counts(self):
         self.h.read(4, 2)
