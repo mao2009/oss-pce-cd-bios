@@ -458,3 +458,59 @@ cr_delay:
     dey
     bne @outer
     rts
+
+; CD_BASE DEV body (slot $02) in bank2 CBASE segment (Round 48 lane B).
+; Project-defined contract CD_BASE_DEV_V1. NOT reference ABI.
+.setcpu "huc6280"
+.segment "CBASE"
+.export cd_base_entry
+
+TOC_RES   = $3F60
+TOC_STATE = TOC_RES + 0
+TOC_LBA   = TOC_RES + 4
+ST_HI     = $2400
+ST_MID    = $2401
+ST_LO     = $2402
+ST_MAGIC  = $240B
+ST_VALID  = $240C
+MAGIC     = $A5
+ERR_NO_TOC = $82
+ERR_RANGE  = $83
+
+cd_base_entry:
+    php
+    phx
+    phy
+    lda TOC_STATE
+    bne @err_toc
+    lda TOC_LBA+2
+    cmp #$20
+    bcs @err_range
+    sta ST_HI
+    lda TOC_LBA+1
+    sta ST_MID
+    lda TOC_LBA
+    sta ST_LO
+    lda #MAGIC
+    sta ST_MAGIC
+    lda ST_VALID
+    ora #$01
+    sta ST_VALID
+    lda #$00
+    bra @done
+@err_toc:
+    lda #ERR_NO_TOC
+    bra @done
+@err_range:
+    lda #ERR_RANGE
+@done:
+    ply
+    plx
+    plp
+    ora #$00
+    beq @ok
+    sec
+    rts
+@ok:
+    clc
+    rts
