@@ -200,6 +200,24 @@ class Slot1DVariantPlannerTests(unittest.TestCase):
             self.adapter.plan_variations(bad)
         self.assertEqual(ctx.exception.code, "INPUT_OUT_OF_BYTE_RANGE")
 
+    def test_out_of_domain_baseline_refused(self):
+        # Byte-range-valid but outside the modelled INPUT_DOMAIN: planning
+        # from an unmodelled buffer pointer must refuse (Round61 CR60-06).
+        for name, value in (("buffer_mid", 0x1F), ("buffer_mid", 0x40), ("buffer_hi", 0x01)):
+            bad = dict(self.baseline)
+            bad[name] = value
+            with self.subTest(name=name, value=value):
+                with self.assertRaises(contract.Refused) as ctx:
+                    self.adapter.plan_variations(bad)
+                self.assertEqual(ctx.exception.code, "BASELINE_OUTSIDE_DOMAIN")
+
+    def test_domain_boundary_baseline_accepted(self):
+        for value in (0x20, 0x3F):
+            ok = dict(self.baseline)
+            ok["buffer_mid"] = value
+            with self.subTest(value=value):
+                self.assertTrue(self.adapter.plan_variations(ok))
+
 
 class Slot1DBramProfileTests(unittest.TestCase):
     def test_profile_names_and_order(self):
@@ -451,6 +469,26 @@ class Slot1DClassificationTests(unittest.TestCase):
         result = self.adapter.classify(make_observation())
         self.assertNotIn("error", result)
         self.assertNotIn("error_code", result)
+
+    def test_error_code_field_validation(self):
+        # Optional field only: None and non-empty str accepted; empty or
+        # non-str refused at construction (Round61 CR60-06). No error
+        # semantics are claimed and classify does not surface the field.
+        self.assertIsNone(make_observation().error_code)
+        self.assertEqual(make_observation(error_code="E1").error_code, "E1")
+        for bad in ("", 123):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    make_observation(error_code=bad)
+        self.assertNotIn("error_code", self.adapter.classify(make_observation(error_code="E1")))
+
+    def test_ram_delta_entries_alias_matches_written_bytes(self):
+        result = self.adapter.classify(
+            make_observation(ram_delta={0x2000: 0x01, 0x2001: 0x02}))
+        self.assertEqual(result["ram_delta_entries"], 2)
+        self.assertEqual(result["ram_delta_entries"], result["ram_written_bytes"])
+        empty = self.adapter.classify(make_observation())
+        self.assertEqual(empty["ram_delta_entries"], 0)
 
 
 class Slot1DPermitRequirementTests(unittest.TestCase):

@@ -217,6 +217,13 @@ class Slot1DAdapter:
         normalized = self.validate_inputs(baseline)
         if any(name not in normalized for name in INPUT_ORDER):
             raise Refused("BASELINE_INCOMPLETE")
+        # The modelled domain (INPUT_DOMAIN) is the only defensible baseline
+        # domain for buffer_mid/buffer_hi; refuse baselines outside it instead
+        # of silently planning from an unmodelled value.
+        for name in INPUT_ORDER:
+            low, high = INPUT_DOMAIN[name]
+            if not (low <= normalized[name] <= high):
+                raise Refused("BASELINE_OUTSIDE_DOMAIN")
         variants: list[dict[str, int]] = []
         for name in INPUT_ORDER:
             low, high = INPUT_DOMAIN[name]
@@ -275,6 +282,7 @@ class Slot1DAdapter:
             "entries_observed": None,
             "termination_observed": True if terminated else None,
             "ram_written_bytes": len(ram_delta),
+            "ram_delta_entries": len(ram_delta),
             "bram_changed": bool(bram_delta),
             "bram_write_suspected": bool(bram_delta),
             "aborted": aborted,
