@@ -11,7 +11,11 @@ with the assembled experiment stub (immediate RTS + NOP pad). Every
 assertion is fail-closed:
 
 - the pre-patch bytes must be exactly the fallback sequence naming the
-  label-derived api_unimplemented address (per slot, label-derived);
+  label-derived api_unimplemented address (per slot, label-derived) — or,
+  for slots since linked as project-own overrides ($02, $33), that
+  override's exact 5-byte prologue, accepted only with table-target
+  identity and the segment-range guard in patch_preview (fail-closed
+  otherwise);
 - the assembled stub must start with RTS ($60) and fit in 5 bytes;
 - the whole-image diff must be exactly those 5 bytes (all labels, vectors,
   loader code, and every other slot's fallback stay put);
@@ -41,6 +45,8 @@ PATCH_LEN = 5  # `ldx #slot` (2) + `jmp api_unimplemented` (3)
 RTS, NOP = 0x60, 0xEA
 JMP_ABS = 0x4C
 SLOT_33 = 0x33
+SLOT_02 = 0x02
+OVERRIDES_END = 0xE800  # $E800-$EFFF probe overlay start (src/bank0.cfg)
 API_TABLE_START = 0xE000
 API_TABLE_ENTRY_LEN = 3
 PUBLIC_DEFINES = ["-D", "IPL_PUBLIC"]
@@ -150,9 +156,25 @@ def patch_preview(base: bytes, slot: int, slot_addr: int, unimpl_addr: int,
     # The prologue is only a 5-byte identity, so the body is identified by the
     # address the $33 table entry actually links to (not by a fixed $FF7A).
     slot33_override_before = bytes((0x08, 0x48, 0xAD, 0x03, 0x25))
+    # Slot $02 is likewise now a linked project-own override (PR #1340,
+    # src/overrides/slot_02.s: php; phx; tma #$40; tax). It links into
+    # OVERRIDES (below the $E800 probe overlay), not the OVERRIDES_HI tail,
+    # so the range guard differs from $33's; identity is again by table
+    # target. Round60-S, same root cause as build_experimental_bios_boot.
+    slot02_override_before = bytes((0x08, 0xDA, 0x43, 0x40, 0xAA))
     actual = bytes(base[off:off + PATCH_LEN])
     if actual == fallback_before:
         before = fallback_before
+    elif slot == SLOT_02 and actual == slot02_override_before:
+        table_target = api_table_target(base, slot)
+        if slot_addr != table_target:
+            raise ValueError(f"api_slot_{slot:02X} target ${slot_addr:04X} is not the "
+                             f"table target ${table_target:04X}")
+        if not (0xE100 <= slot_addr
+                and slot_addr + PATCH_LEN <= OVERRIDES_END):
+            raise ValueError(f"api_slot_{slot:02X} ${slot_addr:04X} is outside the "
+                             f"$E100-${OVERRIDES_END - 1:04X} region below the $E800 overlay")
+        before = slot02_override_before
     elif slot == SLOT_33 and actual == slot33_override_before:
         table_target = api_table_target(base, slot)
         if slot_addr != table_target:
