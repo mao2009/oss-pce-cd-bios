@@ -243,12 +243,19 @@ def _insert_wait_fragment(payload, fragment):
     """Length-preserving insert of a 12-byte wait fragment at the MPR-ready point.
 
     Pure bytes-in/bytes-out on a built image: no src/ change. The insert drops
-    12 bytes of 0xFF padding just before the vectors (refuses when the dropped
-    tail is not padding), so the bank stays 8 KiB, but every downstream guest
-    address shifts by +12. IRQ vectors are repointed to the shifted
-    unexpected-interrupt handler; the reset vector is unchanged. Callers must
-    use shifted_mutant_symbols()/mutant labels for attribution, never the
-    original symbols. MPR0=$FF at the anchor, so $1000 is controller I/O.
+    12 bytes of 0xFF padding from the bank0 tail (refuses when no padding run is
+    available), so the bank stays 8 KiB, but every guest address between the
+    anchor and the drop point shifts by +12. IRQ vectors are repointed to the
+    shifted unexpected-interrupt handler; the reset vector is unchanged.
+    Callers must use shifted_mutant_symbols()/mutant labels for attribution,
+    never the original symbols, and every shifted symbol must live below the
+    drop point. MPR0=$FF at the anchor, so $1000 is controller I/O.
+
+    The drop point is searched downward from just below the vectors instead of
+    being assumed: the tail above OVERRIDES_HI now also carries LOGO_CALL
+    (Issue #1248), so the last 12 bytes before $FFF6 are no longer padding. The
+    first 12-byte all-$FF run below the vectors is used, which stays above every
+    startup symbol the mutant shifts.
     """
     if len(fragment) != RUN_WAIT_SHIFT:
         raise ValueError("wait fragment must stay 12 bytes so the shift is exact")
@@ -265,9 +272,12 @@ def _insert_wait_fragment(payload, fragment):
     bank = bytearray(payload[0x0000:0x2000])
     if len(bank) != 0x2000:
         raise ValueError("bank image missing")
-    dropped = bytes(bank[0x1FF6 - len(fragment):0x1FF6])
-    if dropped != b"\xff" * len(fragment):
-        raise ValueError("mutant would clobber non-padding bytes; refusing")
+    padding = b"\xff" * len(fragment)
+    drop = 0x1FF6 - len(fragment)
+    while drop > anchor and bytes(bank[drop:drop + len(fragment)]) != padding:
+        drop -= 1
+    if bytes(bank[drop:drop + len(fragment)]) != padding:
+        raise ValueError("no 12-byte padding run below the vectors; refusing to place the RUN-wait")
     old_unexpected = 0xF000 + SYMBOL_OFFSETS["startup_unexpected_interrupt"]
     if bytes(bank[0x1FF6:0x1FFE]) != old_unexpected.to_bytes(2, "little") * 4:
         raise ValueError("IRQ vectors differ; refusing to place the RUN-wait")
@@ -275,7 +285,7 @@ def _insert_wait_fragment(payload, fragment):
         raise ValueError("reset vector differs; refusing to place the RUN-wait")
     new_unexpected = old_unexpected + len(fragment)
     new_vectors = new_unexpected.to_bytes(2, "little") * 4 + b"\x00\xf0"
-    mutant = bank[:anchor] + fragment + bank[anchor:0x1FF6 - len(fragment)] + new_vectors
+    mutant = bank[:anchor] + fragment + bank[anchor:drop] + bank[drop + len(fragment):0x1FF6] + new_vectors
     if len(mutant) != 0x2000:
         raise ValueError("mutant bank size drifted")
     out = bytearray(payload)

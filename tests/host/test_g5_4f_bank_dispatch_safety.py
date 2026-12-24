@@ -14,9 +14,9 @@ loop. $46 MA_COS is a bank0 wrapper that tail-jumps to $45, so it rejects
 indirectly with X=$45. The normal DEV image keeps the multibank dispatch.
 
 This file owns the G5 fail-closed evidence for the whole class (the $4F case
-is the one that exposed it). The $43 test in
-tests/integration/test_dev_g5_profile.py stays as independent evidence:
-$43 is bank0-resident and proves nothing about the dispatched slots.
+is the one that exposed it). $43 was bank0-resident independent evidence until
+the Round 46 capacity-companion migration moved its body to bank6; it now
+belongs to the same dispatched class as $42 and is fail-closed in G5 images.
 
 The normal-DEV dispatcher's MPR6 save/restore and per-API stack bounds are
 proven in tests/host/test_wave4_laneB_dispatcher.py; the $41/$4F caller-SP
@@ -38,8 +38,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from environment import requires_cc65  # noqa: E402
 
 # Bank-dispatched in the normal DEV map (spec/multibank_map_dev.json).
-BANK_DISPATCHED = {0x3F: 1, 0x41: 6, 0x42: 4, 0x44: 5, 0x45: 3, 0x4F: 6}
-BANK0_RESIDENT = (0x43,)
+BANK_DISPATCHED = {0x3F: 1, 0x41: 6, 0x42: 4, 0x43: 6, 0x44: 5, 0x45: 3, 0x4F: 6}
 TAM6 = bytes((0x53, 0x40))  # HuC6280 TAM #$40 (MPR6)
 TMA6 = bytes((0x43, 0x40))  # HuC6280 TMA #$40 (MPR6)
 
@@ -241,17 +240,15 @@ class G5BankDispatchSafetyTests(unittest.TestCase):
         self.assertEqual(jmp_target, _entry_target(self.normal, 0x45))
         self.assertIsNotNone(_dispatcher(self.normal, 0x45))
 
-    def test_43_is_independent_evidence_not_a_dispatched_substitute(self):
-        # $43 is bank0-resident in both images: it cannot witness the dispatched
-        # class. Its entry is a real bank0 body, not a stub and not padding.
-        self.assertNotIn(0x43, BANK_DISPATCHED)
-        for data, name in ((self.g5, "g5"), (self.normal, "normal")):
-            with self.subTest(image=name):
-                target = _entry_target(data, 0x43)
-                self.assertGreaterEqual(target, 0xE000)
-                off = target - 0xE000
-                self.assertNotEqual(data[off], 0xA2, "not a fallback stub")
-                self.assertNotEqual(bytes(data[off:off + 16]), b"\xff" * 16)
+    def test_43_is_dispatched_in_normal_dev_and_fail_closed_in_g5(self):
+        # Round 46 capacity-companion migration: $43 MA_DIV16U moved to bank6,
+        # so it is no longer bank0-resident independent evidence. G5 images
+        # (bank0 only) must fail closed exactly like the other dispatched slots,
+        # while the normal DEV image dispatches into the present bank6 body.
+        self.assertIn(0x43, BANK_DISPATCHED)
+        target = _reject_stub(self.g5, 0x43, self.unimpl)
+        self.assertEqual(_classify(self.g5, 0x43, self.unimpl), ("fail_closed", target))
+        self.assertEqual(_classify(self.normal, 0x43, self.unimpl), ("backed", 6))
 
     def test_classification_is_g5_only_and_disjoint(self):
         from build_rom import (G5_EXCLUDABLE_API_SLOTS, G5_REQUIRED_API_SLOTS,
@@ -264,13 +261,14 @@ class G5BankDispatchSafetyTests(unittest.TestCase):
         # Main #1259 also lists $3F/$42/$44/$45 in G5_EXCLUDABLE_API_SLOTS as a
         # belt-and-suspenders (they are bank-dispatched, so the map-derived
         # fail-closed already covers them). $41/$4F are map-derived only.
-        # $01 CD_RESET is excludable without being bank-dispatched (the G5
-        # loader does not call it; excluding keeps the G5 images unchanged).
+        # $01 CD_RESET and $10 AD_RESET are excludable without being
+        # bank-dispatched (the G5 loader does not call them; excluding keeps
+        # the G5 images unchanged).
         # Pin the overlap exactly so no unexpected slot drifts into either set.
         self.assertEqual(derived & G5_EXCLUDABLE_API_SLOTS,
                          frozenset({0x3F, 0x42, 0x44, 0x45}))
         self.assertEqual(G5_EXCLUDABLE_API_SLOTS - derived,
-                         frozenset({0x01, 0x33, 0x47}))
+                         frozenset({0x01, 0x10, 0x33, 0x47}))
 
     def test_other_stub_entries_reject_with_the_correct_slot(self):
         """Normal regression: the real reject path is an exact stub, not "no dispatcher".

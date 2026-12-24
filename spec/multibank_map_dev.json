@@ -23,6 +23,13 @@
       "entry": "0xE0C6",
       "body_start": "0xC000"
     },
+    "43": {
+      "bank": 6,
+      "dispatcher": "bank0",
+      "body": "bank6",
+      "entry": "0xE0C9",
+      "body_start": "0xC0D9"
+    },
     "44": {
       "bank": 5,
       "dispatcher": "bank0",
@@ -84,7 +91,7 @@
       "mpr": 6
     },
     "6": {
-      "role": "api_slot_41_4F",
+      "role": "api_slot_41_43_4F",
       "window": "0xC000-0xDFFF",
       "mpr": 6
     },

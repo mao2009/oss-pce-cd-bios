@@ -100,8 +100,19 @@ def _normal_dev_rom_with_excluded(output: Path, excluded) -> bytes:
     # not reference an absent override, and an emptied bank must be dropped.
     map_path = root / "spec" / "multibank_map_dev.json"
     m = json.loads(map_path.read_text(encoding="utf-8"))
-    map_path.write_text(json.dumps(_map_without_excluded(m, excluded), indent=2),
-                        encoding="utf-8")
+    m = _map_without_excluded(m, excluded)
+    # A declared shared routine is provided by its owner slot's residual
+    # override ($43 div16u_finish). When that slot is excluded the declaration
+    # must go too, or the map names a bank0 symbol nothing defines.
+    import re
+    for name in list(m.get("shared_routines", {}).get("bank0", [])):
+        for slot in excluded:
+            src = ROOT / "src" / "overrides" / f"slot_{slot:02X}.s"
+            if src.is_file() and re.search(rf'^\s*\.export\b[^\n]*\b{re.escape(name)}\b',
+                                          src.read_text(encoding="utf-8"), re.M):
+                m["shared_routines"]["bank0"].remove(name)
+                break
+    map_path.write_text(json.dumps(m, indent=2), encoding="utf-8")
     return build(Path(output), root=root).read_bytes()
 
 
@@ -130,7 +141,7 @@ class NormalDevExcludedMapTest(unittest.TestCase):
         del m["slots"]["41"]
         self.assertEqual(_mapped_banks(m), {0, 1, 3, 4, 5, 6})  # $4F still uses bank6
         del m["slots"]["4F"]
-        self.assertEqual(_mapped_banks(m), {0, 1, 3, 4, 5})
+        self.assertEqual(_mapped_banks(m), {0, 1, 3, 4, 5, 6})  # $43 still uses bank6
 
     def test_malformed_bank_reference_is_rejected(self):
         m = self._real_map()
@@ -177,9 +188,8 @@ class BootPathDifferentialTest(unittest.TestCase):
 
     def test_normal_dev_has_overrides_including_21_23_2D_32(self):
         ov = overrides(ROOT)
-        # 26 pre-#1204 overrides + $33 EX_DSPOFF and $47 MA_ATNI (DEV-only
-        # OVERRIDES_HI bodies).
-        self.assertEqual(len(ov), 32)
+        # 33 DEV overrides (including $10 AD_RESET, $33 EX_DSPOFF, $47 MA_ATNI).
+        self.assertEqual(len(ov), 33)
         for slot in (0x21, 0x23, 0x2D, 0x32):
             self.assertIn(slot, ov, f"EX slot ${slot:02X} must be in normal DEV 23")
 
@@ -577,13 +587,14 @@ class IplLoaderG5BuilderTest(unittest.TestCase):
     def test_partial_exclusion_keeps_still_referenced_banks(self):
         # The all-removed set above leaves an empty slot table, so the bankN
         # reference pruning is never exercised there. With {0x33, 0x3F} the
-        # remaining $4F still maps to bank6 and bank6 must survive (the strict
-        # loader rejects a slot naming an undeclared bank). The second set
-        # removes both bank6 slots ($41, $4F), so bank6 is pruned instead.
-        # Only a slot alone in its bank is removed: $41 and $4F share bank6,
-        # and dropping one body would shift the other out of its map
-        # body_start (strict verifier refusal).
-        for excluded in ({0x33, 0x3F}, {0x33, 0x3F, 0x41, 0x4F}):
+        # remaining bank6 slots ($41, $43, $4F) still map to bank6 and bank6
+        # must survive (the strict loader rejects a slot naming an undeclared
+        # bank). The second set removes the whole bank6 group and $42 too
+        # ($42 imports the div16u_finish tail that $43 owns), so banks 4 and 6
+        # are pruned instead. A subset of one bank is not used: bodies are
+        # linked in declared body_start order, so dropping one shifts the
+        # others out of their map body_start (strict verifier refusal).
+        for excluded in ({0x33, 0x3F}, {0x33, 0x3F, 0x41, 0x42, 0x43, 0x4F}):
             with self.subTest(excluded=sorted(excluded)):
                 name = "partial-" + "-".join(f"{s:02X}" for s in sorted(excluded))
                 data = _normal_dev_rom_with_excluded(self.out / name, excluded)

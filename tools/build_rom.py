@@ -83,7 +83,7 @@ G5_REQUIRED_API_SLOTS = frozenset({0x02, 0x03, 0x24, 0x25, 0x2B, 0x2C, 0x35, 0x3
 # dispatchers that a bank0-only G5 image must not link). A slot present in
 # src/overrides that is neither required nor excludable is NEVER excluded
 # (fail safe): it keeps its real body in G5.
-G5_EXCLUDABLE_API_SLOTS = frozenset({0x01, 0x33, 0x3F, 0x42, 0x44, 0x45, 0x47})
+G5_EXCLUDABLE_API_SLOTS = frozenset({0x01, 0x10, 0x33, 0x3F, 0x42, 0x44, 0x45, 0x47})
 G5_PROFILE_ID = "g5-experimental"
 # Decision record (#1216, #1193, #1254, #1020):
 #   $42 MA_DIV16S: excludable from G5 builds. In the normal DEV multibank map
@@ -118,6 +118,10 @@ G5_PROFILE_ID = "g5-experimental"
 #     fallback stub makes every G5 image byte-identical to the pre-$01 build
 #     instead of re-pinning every G5 hash. The normal DEV ROM still links it;
 #     this exclusion changes no ABI/JSR/DEV_CALLABLE status.
+#   $10 AD_RESET: excludable from G5 builds (Round 45; DEV-only). Same reason:
+#     the G5 loader path does not call the ADPCM reset service, so keeping the
+#     fallback stub preserves every existing G5 pin. The normal DEV ROM links
+#     it; no ABI/JSR/DEV_CALLABLE status changes.
 BANK_BYTES = 8192
 IMAGE_BYTES = 256 * 1024
 
@@ -376,6 +380,25 @@ def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT, d
         obj = output / (src.stem + '.o')
         debug = mode == 'debug' or (src != generated and src in chosen.values())
         _bounded_run([ca65, str(src), '-o', str(obj), *(['-g'] if debug else [])], deadline=deadline, check=True)
+        objects.append(obj)
+    # A mapped slot's residual override is still linked into bank0 when it
+    # defines a declared shared routine (the $43 div16u_finish tail). Same
+    # rule and object-name separation as build_multibank_experimental's ov
+    # gathering, so diagnostic re-links match the normal DEV bank0 bytes.
+    if __package__:
+        from .build_multibank_experimental import exports_shared_routine
+    else:
+        from build_multibank_experimental import exports_shared_routine
+    shared_names = [n for n in (map_dict or {}).get('shared_routines', {}).get('bank0', [])
+                    if isinstance(n, str) and not n.strip().lower().startswith('0x')]
+    for slot in sorted(map_slots):
+        src = chosen.get(slot)
+        if src is None or not src.is_file():
+            continue
+        if not exports_shared_routine(src.read_text(encoding='utf-8'), shared_names):
+            continue
+        obj = output / f"slot_{slot:02X}_shared.o"
+        _bounded_run([ca65, str(src), '-o', str(obj), '-g'], deadline=deadline, check=True)
         objects.append(obj)
     # Assemble dispatchers for mapped slots (bank0).
     for slot in sorted(map_slots):
@@ -648,8 +671,19 @@ def verify_bank(bank: bytes, overridden: set[int] | None = None, dbg: dict | Non
     if reserved != b'\xFF' * len(reserved):
         off = next(i for i, b in enumerate(reserved) if b != 0xFF)
         raise ValueError(f'reserved $E800-$EFFF region not all padding at ${0xE800 + off:04X}')
-    if logo_target is not None and not (0xE100 <= logo_target < 0xE800):
-        raise ValueError(f'logo call target ${logo_target:04X} outside LOGO_CALL window $E100-$E7FF')
+    if logo_target is not None and not ((0xE100 <= logo_target < 0xE800) or (0xF000 <= logo_target < 0xFFF6)):
+        raise ValueError(
+            f'logo call target ${logo_target:04X} outside LOGO_CALL window '
+            f'($E100-$E7FF or $F000-$FFF5)')
+    if logo_target is not None and dbg is not None:
+        # Coarse range check is not enough: $F000-$FFF5 also covers BOOT and
+        # OVERRIDES_HI, so an exact linked-entry check rejects a call into any
+        # other routine. "logo_display_call" is the LOGO_CALL wrapper entry.
+        linked = next((int(sym['val'], 0) for sym in dbg.get('sym', [])
+                       if sym.get('name') == 'logo_display_call' and 'val' in sym), None)
+        if linked is not None and logo_target != linked:
+            raise ValueError(
+                f'logo call target ${logo_target:04X} != linked LOGO_CALL entry ${linked:04X}')
     if overridden:  # stubs and table are sound; now the override bodies (structure only)
         if dbg is not None:
             verify_overrides(bank, overridden, dbg, deadline=deadline)

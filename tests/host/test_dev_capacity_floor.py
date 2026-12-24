@@ -127,17 +127,20 @@ def check_capacity_floor(rom, segments, populated_extra_banks=()):
     if ends["OVERRIDES"] >= FLOOR:
         raise ValueError(f'OVERRIDES ends at ${ends["OVERRIDES"]:04X}: '
                          f'intrudes into the reserved ${FLOOR:04X}-$EFFF probe overlay')
-    if "LOGO_CALL" in segments and ends["LOGO_CALL"] > FLOOR:
-        raise ValueError(f'LOGO_CALL ends at ${ends["LOGO_CALL"]:04X}: '
+    # LOGO_CALL (Issue #1248) sits in the bank0 tail: after OVERRIDES_HI when that
+    # segment is linked, otherwise right after BOOT. It must never reach down into
+    # the $E800-$EFFF probe overlay and never overlap VECTORS.
+    if "LOGO_CALL" in segments and starts["LOGO_CALL"] <= FLOOR:
+        raise ValueError(f'LOGO_CALL starts at ${starts["LOGO_CALL"]:04X}: '
                          f'intrudes into the reserved ${FLOOR:04X}-$EFFF probe overlay')
     ordered = ["APITABLE", "FALLBACK", "OVERRIDES", "BOOT"]
-    if "LOGO_CALL" in segments:
-        ordered.insert(3, "LOGO_CALL")  # between OVERRIDES and BOOT
     if "OVERRIDES_HI" in segments:
         if starts["OVERRIDES_HI"] <= FLOOR:
             raise ValueError(f'OVERRIDES_HI starts at ${starts["OVERRIDES_HI"]:04X}: '
                              f'must stay above the reserved ${FLOOR:04X}-$EFFF probe overlay')
         ordered.append("OVERRIDES_HI")
+    if "LOGO_CALL" in segments:
+        ordered.append("LOGO_CALL")
     ordered.append("VECTORS")
     for first, second in zip(ordered, ordered[1:]):
         if not ends[first] < starts[second]:
@@ -282,8 +285,14 @@ class DevCapacityFloorTests(unittest.TestCase):
         return root
 
     def test_new_override_can_live_in_overrides_hi(self):
-        """A NEW body in OVERRIDES_HI grows the tail, never the $E800-bounded OVERRIDES area."""
-        root = self._synthetic_root("hi-root", body=" nop\n" * 15 + " rts\n", segment="OVERRIDES_HI")
+        """A NEW body in OVERRIDES_HI grows the tail, never the $E800-bounded OVERRIDES area.
+
+        The fixed OVERRIDES_HI window ($FF7A-$FFF5) is 124 B and the tail is shared
+        with LOGO_CALL (Issue #1248, linked after OVERRIDES_HI), so only 2 B are free
+        here. The fixture body is sized to that remaining capacity: the point is the
+        mechanism (tail growth, OVERRIDES untouched), not a capacity guarantee.
+        """
+        root = self._synthetic_root("hi-root", body=" nop\n rts\n", segment="OVERRIDES_HI")
         out = self.folder / "hi-out"
         rom = build(out, root=root).read_bytes()
         segments = parse_dev_map_segments((out / "dev.map").read_text())

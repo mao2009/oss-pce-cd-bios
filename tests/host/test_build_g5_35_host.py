@@ -155,6 +155,18 @@ class BuildSprdma35HostTests(unittest.TestCase):
             if entry is not None and not any(
                     s["bank"] == entry["bank"] for s in data["slots"].values()):
                 data["banks"].pop(str(entry["bank"]), None)
+        # A declared shared routine is provided by its owner slot's residual
+        # override. When that slot is excluded the declaration must go too: the
+        # map must not name a bank0 symbol that nothing defines.
+        import re as _re
+        for _name in list(data.get("shared_routines", {}).get("bank0", [])):
+            for _s in sorted(excluded_slots):
+                _src = ROOT / "src" / "overrides" / f"slot_{_s:02X}.s"
+                if _src.is_file() and _re.search(
+                        rf'^\s*\.export\b[^\n]*\b{_re.escape(_name)}\b',
+                        _src.read_text(encoding="utf-8"), _re.M):
+                    data["shared_routines"]["bank0"].remove(_name)
+                    break
         map_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
         cls.normal_excluded = build_rom.build(
             Path(cls._tmp.name) / "excluded", root=root).read_bytes()
@@ -546,12 +558,12 @@ class BuildSprdma35HostTests(unittest.TestCase):
                     # Issue #1248: the G5 variant link excludes the LOGO_CALL
                     # wrapper that the excluded-layout normal reference links
                     # (19 B after its shorter OVERRIDES); that region is a
-                    # documented extra diff window here.
+                    # documented extra diff window here when present in $E000-$EFFF.
                     _wrapper = bytes.fromhex("08 48 43 40 48 78 a9 07 53 40 20 00 c0 68 53 40 68 28 60")
                     _logo_at = normal_excluded[:0x1000].find(_wrapper)
-                    self.assertGreaterEqual(_logo_at, 0)
-                    windows |= set(range(_logo_at, _logo_at + len(_wrapper)))
-                    self.assertEqual(len(windows), 11 + 3 * sum(v == "experimental" for v in combo) + len(_wrapper))
+                    _logo_window = set(range(_logo_at, _logo_at + len(_wrapper))) if _logo_at >= 0 else set()
+                    windows |= _logo_window
+                    self.assertEqual(len(windows), 11 + 3 * sum(v == "experimental" for v in combo) + len(_logo_window))
                     diff = {i for i in range(0x1000) if data[i] != normal_excluded[i]}
                     self.assertLessEqual(diff, windows)
                     # Issue #835 item 4: per selected redirect window,

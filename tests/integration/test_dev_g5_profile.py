@@ -17,10 +17,11 @@ assembled at test time with the pinned ca65 (no repo fixtures):
             (C=0 ok) -> MARK halt. Mirrors the triple-link CHAIN (imported,
             not duplicated).
   coexist:  JSR $E006 (sanity) -> JSR $E063 ($21 EX_JOYSNS) -> JSR $E069
-            ($23 EX_SCRSIZ, A=$11) -> MA_DIV16U $E0C9 (16/2) -> MARK halt.
-            Proves the normal DEV APIs work in the SAME image. $43 is
-            bank0-resident, so it is callable in a bank0-only G5 image and
-            stands as independent evidence; it is never $4F evidence.
+            ($23 EX_SCRSIZ, A=$11) -> MARK halt.
+            Proves the normal DEV bank0 APIs work in the SAME image. $43 is
+            no longer callable here: its body is bank6-dispatched, so a
+            bank0-only G5 image rejects it fail-closed like
+            $3F/$41/$42/$44/$45/$4F (see unimpl4f).
   unimpl4f: JSR $E0ED ($4F). $4F is bank-dispatched into bank6, which a
             bank0-only G5 image does not contain, so the Owner-approved
             fail-closed stub must reject it: X=$4F at api_unimplemented,
@@ -74,7 +75,6 @@ ENTRY03 = 0xE009
 ENTRY21 = 0xE063
 ENTRY23 = 0xE069
 ENTRY33 = 0xE099
-ENTRY43 = 0xE0C9
 ENTRY4F = 0xE0ED
 ENTRY_UNIMPL = 0xE00C  # slot $04: no override, fail-closed diagnostic stub
 P_MASK = 0xCF  # PHP pushes B=1/bit5=1; PLP ignores them (same mask as the $33 oracle)
@@ -89,7 +89,6 @@ RETVEC = $3F10
 SEQ02 = $E006
 ENTRY21 = $E063
 ENTRY23 = $E069
-ENTRY43 = $E0C9
 payload_entry:
     cld
     lda #$00
@@ -142,34 +141,11 @@ payload_entry:
     sta RESBASE+16
     lda #$23
     sta RESBASE+17
-    lda #$02          ; divisor low
-    pha
-    lda #$00          ; divisor high
-    pha
-    lda #$10          ; dividend low (16)
-    ldx #$00          ; dividend high
-    jsr ENTRY43       ; MA_DIV16U: bank0-resident, same 4-byte caller frame
-    pha               ; quotient low
-    txa
-    pha               ; quotient high
-    pla
+    tma #$02          ; MPR2 regression record (no MPR switch by $21/$23)
     sta RESBASE+18
-    pla
-    sta RESBASE+19
-    pla
-    sta RESBASE+20
-    pla
-    sta RESBASE+21
-    php
-    pla
-    sta RESBASE+22
-    lda #$43
-    sta RESBASE+23
-    tma #$02
-    sta RESBASE+24
     tsx
     txa
-    sta RESBASE+25
+    sta RESBASE+19
     lda #$AA
     sta RESBASE
     lda #$A5
@@ -292,9 +268,7 @@ def coexist_record(buffer):
         "state": list(res[4:12]),
         "a21": res[12], "p21": res[13], "order21": res[14],
         "a23": res[15], "p23": res[16], "order23": res[17],
-        "product": list(res[18:22]),
-        "p43": res[22], "order43": res[23],
-        "mpr1": res[24], "sp": res[25],
+        "mpr2": res[18], "sp": res[19],
     }
 
 
@@ -539,12 +513,12 @@ class DevG5ProfileRealCoreTests(unittest.TestCase):
         self.assertTrue(all(proof.values()), f"G5 chain return proof failed: {proof}")
 
     def test_coexistence_with_normal_dev_apis(self):
-        """Scenario 5: $21/$23/$43 return in the same G5 image (with $02 sanity).
+        """Scenario 5: $21/$23 return in the same G5 image (with $02 sanity).
 
         The G5 image is bank0-only by design (build_experimental_bios_boot), so it
-        cannot execute bank-dispatched APIs ($3F/$41/$44/$45/$4F) after the #1241
-        bank6 migration. $43 MA_DIV16U is bank0-resident and keeps the same
-        4-byte caller stack frame the old $4F check used.
+        cannot execute bank-dispatched APIs ($3F/$41/$42/$43/$44/$45/$4F) after
+        the #1241 bank6 migration and the $43 MA_DIV16U migration. $43 is
+        rejected fail-closed like the other dispatched slots.
         """
         case = self.cases["coexist"]
         manifest = case["manifest"]
@@ -561,9 +535,7 @@ class DevG5ProfileRealCoreTests(unittest.TestCase):
                 self.assertEqual(rec["sp"], 0xFF)
                 self.assertEqual(rec["a23"], 0x11)  # A preserved through $23
                 self.assertEqual(rec["order23"], 0x23)
-                self.assertEqual(rec["product"], [0, 8, 0, 0])  # 16 / 2: quotient 8, remainder 0
-                self.assertEqual(rec["order43"], 0x43)
-                self.assertEqual(rec["mpr1"], 0xF8)
+                self.assertEqual(rec["mpr2"], 0xF8)  # MPR2 untouched by the bank0 bodies
                 self.assertEqual(run["pc"], manifest["trace_symbols"]["cd_halt_ok"])
                 self.assertEqual(run["sp"], 0xFF)
         recs = [coexist_record(bytes.fromhex(r["buffer_hex"])) for r in case["records"]["RUN"]]
@@ -650,8 +622,9 @@ class DevG5ProfileRealCoreTests(unittest.TestCase):
         labels = self.cases["chain"]["manifest"]["labels"]
         unimpl = labels["api_unimplemented"]
         slots = set(g5_fail_closed_slots(ROOT))
-        # $42 is bank4-dispatched after #1254, so it is fail-closed too.
-        self.assertEqual(slots, {0x3F, 0x41, 0x42, 0x44, 0x45, 0x4F})
+        # $42 (bank4) and $43 (bank6) are dispatched too, so they are
+        # fail-closed as well.
+        self.assertEqual(slots, {0x3F, 0x41, 0x42, 0x43, 0x44, 0x45, 0x4F})
         for slot in sorted(slots):
             with self.subTest(slot=hex(slot)):
                 stub_witness(rom, slot, unimpl)

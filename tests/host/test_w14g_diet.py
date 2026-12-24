@@ -74,7 +74,7 @@ PRE_DIET_MODULE_SIZES = {"slot_41.o": 0x4D, "slot_3E.o": 0x34, "slot_4F.o": 0x4D
 # The $41/$4F shared-tail saving is not applied in the bank6 layout (documented above).
 EXPECTED_SAVINGS = {"slot_41.o": 0, "slot_3E.o": 2, "slot_4F.o": 0}
 # Bank6 CODE bytes per migrated body (bank6.map; file offset == CPU address).
-BANK6_MODULE_SIZES = {"slot_41_bank6.o": 0x4F, "slot_4F_bank6.o": 0x8A}
+BANK6_MODULE_SIZES = {"slot_41_bank6.o": 0x4F, "slot_43_bank6.o": 0x8F, "slot_4F_bank6.o": 0x8A}
 TAIL = bytes((0x68, 0x68, 0x7A, 0x28, 0x60))  # pla,pla,ply,plp,rts
 
 # The pre-R1 exact global pins this file used to assert (kept only as a

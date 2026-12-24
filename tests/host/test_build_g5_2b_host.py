@@ -94,6 +94,18 @@ class BuildRcroff2bHostTests(unittest.TestCase):
             if entry is not None and not any(
                     s["bank"] == entry["bank"] for s in data["slots"].values()):
                 data["banks"].pop(str(entry["bank"]), None)
+        # A declared shared routine is provided by its owner slot's residual
+        # override. When that slot is excluded the declaration must go too: the
+        # map must not name a bank0 symbol that nothing defines.
+        import re as _re
+        for _name in list(data.get("shared_routines", {}).get("bank0", [])):
+            for _s in sorted(excluded_slots):
+                _src = ROOT / "src" / "overrides" / f"slot_{_s:02X}.s"
+                if _src.is_file() and _re.search(
+                        rf'^\s*\.export\b[^\n]*\b{_re.escape(_name)}\b',
+                        _src.read_text(encoding="utf-8"), _re.M):
+                    data["shared_routines"]["bank0"].remove(_name)
+                    break
         map_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
         cls.normal_excluded = build_rom.build(
             Path(cls._tmp.name) / "excluded", root=root).read_bytes()
@@ -372,12 +384,13 @@ class BuildRcroff2bHostTests(unittest.TestCase):
             api_diff = {i for i in range(0x1000) if data[i] != self.normal_excluded[i]}
             # Issue #1248: the G5 link excludes the LOGO_CALL wrapper that
             # the excluded-layout normal reference links; allow that
-            # documented 19 B region as an extra diff window.
+            # documented 19 B region as an extra diff window when it falls in
+            # the $E000-$EFFF range (after BOOT it is outside this comparison).
             _wrapper = bytes.fromhex("08 48 43 40 48 78 a9 07 53 40 20 00 c0 68 53 40 68 28 60")
             _logo_at = self.normal_excluded[:0x1000].find(_wrapper)
-            self.assertGreaterEqual(_logo_at, 0)
+            _logo_window = set(range(_logo_at, _logo_at + len(_wrapper))) if _logo_at >= 0 else set()
             _allowed = beb.unified_api_windows_4a_25_24_36_35_2c_2b(
-                syms["api_slot_02"]) | set(range(_logo_at, _logo_at + len(_wrapper)))
+                syms["api_slot_02"]) | _logo_window
             self.assertLessEqual(api_diff, _allowed)
             # BOOT+CODE must end at or before $FFF6 (link-budget proof).
             import re

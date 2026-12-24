@@ -312,9 +312,11 @@ class StaticUnitTests(unittest.TestCase):
 
     def test_unit_linked_into_normal_dev_boot(self):
         # Issue #1248 normal DEV boot: bank7 code_data in the normal dev map
-        # (mirroring the experimental map), LOGO_CALL in bank0.cfg below
-        # $E800, and exactly one boot call before the idle loop. Rom pins are
-        # NOT updated by this unit (pin impact is reported separately).
+        # (mirroring the experimental map), LOGO_CALL in the bank0 tail above
+        # the $E800-$EFFF probe overlay (Round 46: it follows OVERRIDES_HI so
+        # it never consumes OVERRIDES headroom), and exactly one boot call
+        # before the idle loop. Rom pins are NOT updated by this unit (pin
+        # impact is reported separately).
         dev = json.loads((ROOT / "spec" / "multibank_map_dev.json").read_text(encoding="utf-8"))
         self.assertEqual(dev["banks"]["7"]["role"], "code_data")
         self.assertEqual(dev["banks"]["7"]["entries"], ["logo_display_main"])
@@ -329,7 +331,8 @@ class StaticUnitTests(unittest.TestCase):
         bank0_cfg = (ROOT / "src" / "bank0.cfg").read_text(encoding="utf-8")
         self.assertIn("LOGO_CALL: load = ROM0, type = ro, optional = yes;", bank0_cfg)
         self.assertLess(bank0_cfg.index("OVERRIDES:"), bank0_cfg.index("LOGO_CALL:"))
-        self.assertLess(bank0_cfg.index("LOGO_CALL:"), bank0_cfg.index("BOOT:"))
+        self.assertLess(bank0_cfg.index("OVERRIDES_HI:"), bank0_cfg.index("LOGO_CALL:"))
+        self.assertLess(bank0_cfg.index("LOGO_CALL:"), bank0_cfg.index("VECTORS:"))
         # Boot calls the wrapper exactly once, before the idle loop.
         boot = (ROOT / "src" / "boot.s").read_text(encoding="utf-8")
         self.assertEqual(boot.count("jsr logo_display_call"), 1)

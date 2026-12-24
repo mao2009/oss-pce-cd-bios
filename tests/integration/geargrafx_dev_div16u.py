@@ -10,7 +10,7 @@ core reset, so the routine is not interrupted in these runs; this is a property 
 absence of IRQ entries.
 The expectation is this project's own spec (src/overrides/slot_43.s and tools/ma_div16u_model.py, whose oracle is
 Python integer division), NOT the reference BIOS MA_DIV16U ABI, which stays UNVERIFIED.
-Preconditions under test: (1) S at routine entry >= $07 (boundary cases at caller SP=$0B). (2) Caller T=0 at entry;
+Preconditions under test: (1) S at body entry >= $07 (boundary cases at caller SP=$11, dispatcher entry $0D). (2) Caller T=0 at entry;
 T=1 is OUT OF CONTRACT (see the header of slot_43.s). Contract cases never set T.
 Scope: CASES (divide by zero, the largest divisors, maximum values), the no-CLD mutant and the arithmetic
 mutants (ARITH_MUTANTS, including the I/D-fixing mutants). P is compared on every bit except B (bit 4): C, Z, I, D, V, N,
@@ -60,11 +60,11 @@ MUTANT_CASES = [(0xABCD, 0x1234), (0xFEDC, 0x0F0F), (0xDCBA, 0x00FF)]
 ARITH_MUTANTS = [  # (name, pattern, edits): each edit is (index in the pattern, new byte), same length
     ("a_overflow_branch_inverted", bytes.fromhex("3E0221B0"), [(3, 0x90)]),  # rol $2102,x; bcs @sub -> bcc
     ("b_divide_by_zero_quotient_hi_not_ff", bytes.fromhex("A9FF9D0521"), [(1, 0x00)]),  # lda #$FF; sta $2105,x
-    ("c_carry_flag_not_restored", bytes.fromhex("BD042129011D0721"), [(4, 0x00)]),  # lda $2104,x; and #$01; ora $2107,x
+    ("c_carry_flag_not_restored", bytes.fromhex("BD04212901"), [(4, 0x00)]),  # lda $2104,x; and #$01 (tail assembles P)
     # The P assembly "lda $2107,x; and #$2C; sta $2107,x": the mask keeps I (bit 2), D (bit 3) and T (bit 5).
-    ("i_forced_to_0", bytes.fromhex("BD0721292C9D0721"), [(4, 0x28)]),  # mask without I
+    # I-forcing mutants are NOT listed: the dispatcher's FAR_RESULT_P merge restores the caller's I
+    # (bit 2) from the saved caller P, so a body-I mutation is not observable through the public entry.
     ("d_forced_to_0", bytes.fromhex("BD0721292C9D0721"), [(4, 0x24)]),  # mask without D
-    ("i_forced_to_1", bytes.fromhex("BD0721292C9D0721"), [(3, 0x09), (4, 0x04)]),  # ora #$04: I always set
     ("d_forced_to_1", bytes.fromhex("BD0721292C9D0721"), [(3, 0x09), (4, 0x08)]),  # ora #$08: D always set
 ]
 # The rejection each arithmetic mutant must show, checked against the observed fields (not only "some mismatch"):
@@ -81,14 +81,12 @@ EXPECTED_REJECTIONS = {
     "c_carry_flag_not_restored": ({"P.C"}, set(), True),
     # The P mask and its ORA variants. A flag fixed to a value must show as that flag's mismatch when the caller holds
     # the other value (I=0 or D=0), which the default caller (SEI, SED) cannot show.
-    "i_forced_to_0": ({"P.I"}, set(), False),
     "d_forced_to_0": ({"P.D"}, set(), False),
-    "i_forced_to_1": ({"P.I"}, set(), False),
     "d_forced_to_1": ({"P.D"}, set(), False),
 }
 Y_PRESET = 0xA5
 CALLER_SP = 0xFF
-BOUNDARY_SP = 0x0B  # caller SP such that entry S = $0B - 4 = $07 (2 divisor pushes, then JSR pushes 2)
+BOUNDARY_SP = 0x11  # caller SP before the divisor pushes: dispatcher entry $0D, body entry $07 (floor)
 
 
 def body_span(data, slot):
@@ -97,6 +95,33 @@ def body_span(data, slot):
     start = data[3 * slot + 1] | data[3 * slot + 2] << 8
     end = next((t for t in targets if t > start), 0xFFF6)
     return start - 0xE000, end - 0xE000
+
+
+BANK_BYTES = 0x2000
+BANK_WINDOW_START = 0xC000
+
+
+def dev_body_location(data, slot):
+    """(file offset, [lo, hi)) of a DEV slot body, following the dev-multibank map.
+
+    The table entry points at the bank0 dispatcher; the body itself is linked in
+    an extra bank (`spec/multibank_map_dev.json`). When the map does not list the
+    slot (legacy single-bank layout) the table target IS the body.
+    """
+    table = 3 * slot
+    target = data[table + 1] | data[table + 2] << 8
+    try:
+        mapping = json.loads((ROOT / "spec" / "multibank_map_dev.json").read_text(encoding="utf-8"))
+        spec = mapping["slots"].get(f"{slot:02X}")
+    except (OSError, KeyError, json.JSONDecodeError):
+        spec = None
+    if spec is None:
+        lo, hi = body_span(data, slot)
+        return lo, (lo, hi)
+    bank = int(spec["bank"])
+    start = int(spec["body_start"], 0)
+    offset = bank * BANK_BYTES + (start - BANK_WINDOW_START)
+    return offset, (offset, bank * BANK_BYTES + BANK_BYTES)
 
 
 class Mismatch(ValueError):
@@ -164,10 +189,10 @@ class OutOfSet(ValueError):
 def check_work_ram(label, pre, post, sp):
     """Full 8 KiB diff: pre = 'loaded' (before the guest runs), post = 'cold' (halt loop).
 
-    Allowed writes: the stack frame of the call, $21(sp-10)..$21(sp), where the caller's divisor pushes, the JSR return
-    address, and the routine's seven pushes lie (entry S=$07 at caller SP=$0B: the lowest byte written is $01), plus the
-    guest's result bytes $2200-$2206 and the caller P store $2207. Any other byte that changes is a side effect outside
-    the contract.
+    Allowed writes: the stack frame of the call, $21(sp-17)..$21(sp), where the caller's two divisor pushes, the
+    caller JSR return address, the dispatcher's net 6 bytes and the routine's seven pushes lie (body entry S=$07 at
+    caller SP=$11, the floor: the lowest byte written is $00), plus the guest's result bytes $2200-$2206 and the
+    caller P store $2207. Any other byte that changes is a side effect outside the contract.
 
     Limit (review LOW): this is a diff of the FINAL state (before the guest runs versus at the halt loop), not a trace of
     write events. A write that stores the value already in the byte, or a write that is undone before the halt, is NOT
@@ -175,7 +200,8 @@ def check_work_ram(label, pre, post, sp):
     """
     if len(pre) != 0x2000 or len(post) != 0x2000:
         raise ValueError(f"{label}: work RAM observation is not 8 KiB (pre {len(pre)}, post {len(post)})")
-    allowed = set(range(0x100 + sp - 10, 0x100 + sp + 1)) | set(range(0x200, 0x208))
+    # Deepest frame: 2 divisor pushes + 2 JSR return + 6 dispatcher net + 7 body pushes = 17.
+    allowed = set(range(0x100 + sp - 17, 0x100 + sp + 1)) | set(range(0x200, 0x208))
     changed = [i for i in range(0x2000) if pre[i] != post[i]]
     outside = [i for i in changed if i not in allowed]
     if outside:
@@ -241,7 +267,7 @@ def run_case(probe, base, folder, cue, reset, label, entry, dividend, divisor, s
 
 # The four caller (I, D) combinations. The default run is (I=1, D=1): SEI and SED, as before.
 ALL_FLAG_COMBOS = [(True, True), (False, False), (False, True), (True, False)]
-FLAG_MUTANTS = {"i_forced_to_0", "d_forced_to_0", "i_forced_to_1", "d_forced_to_1"}
+FLAG_MUTANTS = {"d_forced_to_0", "d_forced_to_1"}
 
 
 def main():
@@ -253,12 +279,13 @@ def main():
     reset = int.from_bytes(data[0x1FFE:0x2000], "little")
     entry = dev.entry_address(SLOT_MA_DIV16U)
     table = 3 * SLOT_MA_DIV16U  # the DEV API table is 3-byte JMPs from $E000
-    body = data[table + 1] | data[table + 2] << 8  # target of the JMP = the override body (api_slot_43)
-    if data[table] != 0x4C or not 0xE000 <= body < 0xFFF6:
-        raise ValueError("slot $43 table entry is not a JMP into the DEV ROM body")
+    dispatcher = data[table + 1] | data[table + 2] << 8  # target of the JMP = bank0 dispatcher
+    if data[table] != 0x4C or not 0xE000 <= dispatcher < 0xFFF6:
+        raise ValueError("slot $43 table entry is not a JMP into the DEV ROM dispatcher")
+    body, body_limits = dev_body_location(data, SLOT_MA_DIV16U)
     probe = api.compile_probe(args.rom.parent)
     evidence = {"scope": "DEV ROM real-core run of project-own MA_DIV16U, NOT the reference BIOS ABI",
-                "sp_meaning": "caller SP before the divisor pushes; entry SP = caller SP - 4",
+                "sp_meaning": "caller SP before the divisor pushes; dispatcher entry = caller SP - 4, body entry = caller SP - 10",
                 "mpr_checked": "MPR1 and MPR7 only",
                 "rom_sha256": hashlib.sha256(data).hexdigest(), "cases": [], "negative_cases": []}
     with tempfile.TemporaryDirectory(prefix="pce-dev-div16u-") as tmp:
@@ -277,14 +304,15 @@ def main():
                 run_case(probe, data, folder, cue, reset, label, entry, dividend, divisor, i_set=i_set, d_set=d_set)
                 evidence["cases"].append({"dividend": dividend, "divisor": divisor, "caller_sp": CALLER_SP,
                                           "caller_i": int(i_set), "caller_d": int(d_set)})
-        # Precondition boundary: caller SP=$0B gives entry S=$07, the lowest value that does not wrap the 7 pushes.
+        # Precondition boundary: caller SP=$11 gives dispatcher entry S=$0D and body entry S=$07,
+        # the lowest value that does not wrap the 7 pushes.
         for dividend, divisor in ((0xFF9C, 0x0007), (0x8000, 0xFFFF)):
             run_case(probe, data, folder, cue, reset, f"lowsp-{dividend:04x}-{divisor:04x}", entry, dividend, divisor,
                      sp=BOUNDARY_SP)
             evidence["cases"].append({"dividend": dividend, "divisor": divisor, "caller_sp": BOUNDARY_SP})
         # Negative: the routine's CLD (second byte of the entry) replaced by NOP. With D=1 the SBC/ADC run in BCD, so
         # every mutant case must differ from the spec; a case that still matches means the D=1 check is weak.
-        code_at = body - 0xE000
+        code_at = body
         if data[code_at] != 0x08 or data[code_at + 1] != 0xD8:
             raise ValueError("slot $43 body does not start with PHP; CLD")
         mutant = bytearray(data)
@@ -309,7 +337,7 @@ def main():
         # and the rejection reason (which field differed) is recorded for every case.
         for name, pattern, edits in ARITH_MUTANTS:
             mutant = bytearray(data)
-            found = find_one(data, pattern, name, body_span(data, SLOT_MA_DIV16U))
+            found = find_one(data, pattern, name, body_limits)
             for index, new in edits:
                 mutant[found + index] = new
             catching = []
@@ -353,9 +381,10 @@ def main():
                                             "zero_divisor_only": zero_only}
             evidence.setdefault("arithmetic_mutants", []).append(record)
     (args.rom.parent / "geargrafx-dev-div16u-evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
-    total = len(CASES) + 2  # two boundary cases at caller SP=$0B (entry S=$07)
+    total = len(CASES) + 2  # two boundary cases at caller SP=$11 (body entry S=$07)
     print(f"PASS real Geargrafx DEV ROM: MA_DIV16U slot $43 {total} cases ({len(CASES)} at caller SP=$FF, 2 at caller "
-          f"SP=$0B boundary; preconditions S>=$07 and T=0 at entry); quotient, remainder, P (C/Z/I/D/V/N and T=0 exact; "
+          f"SP=$11 boundary; preconditions dispatcher S>=$0D, body S>=$07 and T=0 at entry); "
+          f"quotient, remainder, P (C/Z/I/D/V/N and T=0 exact; "
           f"B ignored), Y, SP, MPR1/MPR7 checked; a SET before the JSR is characterised only (out of contract: the core "
           f"consumes T in the JSR, so the routine is unchanged); "
           f"no-CLD mutant rejected {len(rejected)}/{len(MUTANT_CASES)}; "
