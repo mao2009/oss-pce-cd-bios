@@ -54,6 +54,7 @@ INTEGRATION_SHARDS = {
     "rc-1": [
         "test_bm_delete_blocker",
         "test_build_core",
+        "test_cd_base_dev_contract_realcore",
         "test_cd_base_proto_v1",
         "test_cd_ram_load_link",
         "test_cd_read_link_v1",
