@@ -33,10 +33,14 @@
 ; performs no body call; its pushes are balanced by the restore path, but it
 ; still relies on the same stack validity. IRQ state: SEI masks interrupts
 ; before the MPR6 switch, and caller I is restored by PLP only after MPR6
-; has been restored. T flag: PLP restores the caller's whole P (incl. T);
-; the instructions after PLP here and in the body (CMP/PHA/TXA/TAM/PLA/PLX/
-; ORA/BEQ/SEC/CLC/RTS) contain no T-sensitive transfer, so execution does
-; not depend on T, but the contract precondition T=0 is retained.
+; has been restored. T flag (CR62-01): accumulator immediates after PLP
+; (CMP #$01 / ORA #$00 here and in the body) ARE T-sensitive on HuC6280:
+; with T=1 the memory-to-memory mode can redirect them to a zero-page
+; address (docs/10-ad-reset-contract.md). T=0 is therefore a hard caller
+; precondition, not a formality. A T=1 entry characterization on the
+; pinned core (SET consumed by the JSR latch; caller T restored by PLP)
+; is recorded in tests/integration/test_cd_base_dev_contract_realcore.py
+; and is NOT T=1 support.
 .setcpu "huc6280"
 .segment "OVERRIDES"
 .export api_slot_02

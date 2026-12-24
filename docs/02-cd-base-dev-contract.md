@@ -77,8 +77,14 @@ at `tests/fixtures/cd_base/slot_02.s`, and the model is
   after entry; the bank-absent refusal (error 9) is safe only in that its
   pushes are balanced and no body call or state write occurs. The wrapper
   masks IRQ (SEI) before switching MPR6 and restores caller I via PLP only
-  after MPR6 restoration; instructions after PLP contain no T-sensitive
-  transfer, so execution does not depend on T (contract precondition kept).
+  after MPR6 restoration. Accumulator immediates after PLP (`CMP`/`ORA`
+  here and in the body) are T-sensitive on HuC6280: with T=1 the
+  memory-to-memory mode can redirect them to a zero-page address
+  (CR62-01, `docs/10-ad-reset-contract.md`); T=0 remains a hard
+  precondition. A pinned-core T=1 characterization (SET consumed by the
+  JSR latch, caller T restored by PLP, contract values observed) is
+  recorded in `tests/integration/test_cd_base_dev_contract_realcore.py`
+  as characterization only, not T=1 support.
 
 ## 4. Capacity state (known deviation, Owner decision pending)
 
