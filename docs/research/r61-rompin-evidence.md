@@ -45,3 +45,20 @@ g5-expg-full 1be9f822c1769e4eaa5246549f45e5494558a3d1ec8ec5a023fe305dfffdc2f5 DI
 
 Reproduction: `make setup && make dev-rom`, then run build_entry for each
 id above and sha256 the returned bytes; compare against this list.
+
+## Round62 addendum (final HEAD after CR62-02 LOGO_CALL relocation)
+
+LOGO_CALL now floats after OVERRIDES_HI (above the probe overlay). This
+changes only the normal DEV image (and loaders built on it); G5 images do
+not link the LOGO_CALL object, so all 17 G5 candidates above are unchanged
+(re-measured byte-identical at the integrated HEAD). New values:
+
+- default DEV ROM: ce1c5121d6aaceb354250487cd7e08ff1bf9a2c24fcf265c33ef46ebd1980ed6
+  (was 54d22dc93625abb94989a8854cc6fde3d18ea32c812113bb2c1919af11294999)
+- default-ipl-loader: 664c872fc81ca77fe74602e32f056203215fb328b4ce4d0f4ed86dde97b33f74
+  (was 7fdfdfcff70810b217cd0476ff95dd62db5c9713820b4797a315f15577765105)
+
+Headroom note: OVERRIDES extent itself is unchanged (49 B to the $E800
+floor); the relocation fixes the LOGO_CALL placement contract (floor/logo/
+E2 suites green) but the 62 B $47 tripwire (test_1020) still requires the
+Owner capacity decision. No pin was changed.
