@@ -52,13 +52,21 @@
         "status": "UNKNOWN",
         "note": "reference System Card contract not verified; DEV-only project spec"
       },
-      "implementation": null,
-      "host_evidence": [],
+      "implementation": {
+        "source": "src/overrides/slot_02.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own DEV CD_BASE body in bank2 (src/bank2/code_cd_read.s, CBASE segment at $C800); bank0 wrapper in src/overrides/slot_02.s; Issue #12 / Round 48 lane B; NOT DEV_CALLABLE, no owner approval; ABI remains UNKNOWN"
+      },
+      "host_evidence": [
+        "tests/host/test_cd_base_slot02_dev_guard.py",
+        "tests/host/test_cd_base_slot02_observation.py"
+      ],
       "real_core_evidence": [],
       "approval": {
         "approved_by": null,
         "review_ref": null
-      }
+      },
+      "note": "DEV ROM implemented (real override linked in PR #1340); NOT_READY until owner approval is recorded. Genuine System Card ABI remains UNKNOWN."
     },
     {
       "id": 3,
