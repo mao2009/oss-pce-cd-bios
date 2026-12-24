@@ -7,8 +7,9 @@ src/overrides/slot_02.s exists and no build input references the fixture.
 Checks:
 - the model matches CD_BASE_DEV_V1 and the fixture's algorithm shape;
 - the fixture assembles to exactly 64 B and decodes as instructions only;
-- no $02 override is linked, the ledger keeps id 2 NOT_READY with no
-  implementation, and no ABI state is promoted.
+- $02 is linked as a project-own DEV override (PR #1340) while the ledger
+  keeps id 2 NOT_READY (not DEV_CALLABLE, no owner approval) and no ABI
+  state is promoted.
 
 Host-only. No real core, no boot, no ABI verification, no compatibility claim.
 """
@@ -68,8 +69,10 @@ class ModelTests(unittest.TestCase):
 
 
 class SourceTests(unittest.TestCase):
-    def test_fixture_is_not_linked(self):
-        self.assertNotIn(0x02, overrides())
+    def test_slot_02_override_is_linked(self):
+        linked = overrides()
+        self.assertIn(0x02, linked)
+        self.assertEqual(linked[0x02].name, "slot_02.s")
 
     def test_no_build_input_references_the_fixture(self):
         needle = "tests/fixtures/cd_base/slot_02.s"
@@ -90,11 +93,12 @@ class SourceTests(unittest.TestCase):
 
 
 class NonPromotionTests(unittest.TestCase):
-    def test_ledger_row_is_not_ready_and_unimplemented(self):
+    def test_ledger_row_is_not_ready_with_dev_implementation(self):
         ledger = json.loads(DEV_LEDGER.read_text(encoding="utf-8"))
         row = next(s for s in ledger["slots"] if s["id"] == 0x02)
         self.assertEqual(row["state"], "NOT_READY")
-        self.assertIsNone(row["implementation"])
+        self.assertIsNotNone(row["implementation"])
+        self.assertEqual(row["implementation"]["source"], "src/overrides/slot_02.s")
         self.assertNotEqual(row["abi_contract"]["status"], "VERIFIED")
         self.assertEqual(row["approval"], {"approved_by": None, "review_ref": None})
 

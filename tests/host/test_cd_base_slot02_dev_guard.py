@@ -1,9 +1,10 @@
-"""Host guard for slot $02 (CD_BASE) in the normal DEV image (Round 44).
+"""Host guard for slot $02 (CD_BASE) in the normal DEV image (Round 44, updated Round61).
 
-No callee is run and no ROM is built. The guard pins the current prepared
-state: $02 has no override, its API-table entry is the non-returning
-diagnostic fallback, the reference-JSR gate stays BLOCKED and no ABI field is
-promoted. It reads the same sources the build and the gate read.
+No callee is run and no ROM is built. The guard pins the current DEV state:
+since PR #1340, $02 has a linked project-own DEV override
+(src/overrides/slot_02.s, not DEV_CALLABLE, no owner approval), while the
+reference-JSR gate stays BLOCKED and no ABI field is promoted. It reads the
+same sources the build and the gate read.
 """
 import json
 import sys
@@ -36,12 +37,13 @@ class Slot02DevImageGuard(unittest.TestCase):
         self.overrides = build_rom.overrides()
         self.table = build_rom.render_table(build_rom.load_slots(), set(self.overrides))
 
-    def test_no_override_file(self):
-        self.assertNotIn(SLOT, self.overrides)
-        self.assertFalse((ROOT / "src" / "overrides" / "slot_02.s").exists())
+    def test_override_file_linked(self):
+        self.assertIn(SLOT, self.overrides)
+        self.assertTrue((ROOT / "src" / "overrides" / "slot_02.s").exists())
 
-    def test_table_entry_is_the_nonreturning_fallback(self):
-        self.assertIn(
+    def test_table_entry_is_the_linked_override(self):
+        self.assertIn(".import api_slot_02", self.table)
+        self.assertNotIn(
             ".export api_slot_02\napi_slot_02:\n    ldx #$02\n    jmp api_unimplemented",
             self.table,
         )

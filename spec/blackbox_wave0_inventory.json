@@ -215,7 +215,7 @@
       },
       "entry_certainty": "MEDIUM_HYPOTHESIS",
       "executability": {
-        "dev_implementation_present": false,
+        "dev_implementation_present": true,
         "note": "Pure BIOS execution requires per-slot safety evidence and normal gate procedure; owner file permission alone is insufficient.",
         "pure_bios_execution": "BLOCKED_REFERENCE_JSR_GATE",
         "wave1_spec_research": "READY",
@@ -232,9 +232,12 @@
         "reference_jsr_release_eligible": false
       },
       "existing_observation_evidence": {
-        "dev_implementation_present": false,
-        "dev_implementation_source": null,
-        "host_evidence": [],
+        "dev_implementation_present": true,
+        "dev_implementation_source": "src/overrides/slot_02.s",
+        "host_evidence": [
+          "tests/host/test_cd_base_slot02_dev_guard.py",
+          "tests/host/test_cd_base_slot02_observation.py"
+        ],
         "note": "DEV/host/real-core evidence is project-DEV evidence, not pure System Card BIOS blackbox verification.",
         "pure_bios_observation": "NONE",
         "real_core_evidence": []
@@ -283,7 +286,6 @@
         "mapping_status=HYPOTHESIS",
         "contract_confidence=UNKNOWN",
         "name_certainty=MEDIUM_HYPOTHESIS",
-        "no_dev_implementation",
         "pure_bios_blackbox_not_executed",
         "reference_jsr_gate_blocked"
       ]
@@ -6832,7 +6834,7 @@
       "PARTIAL": 3,
       "UNKNOWN": 78
     },
-    "dev_implementation_present": 33,
+    "dev_implementation_present": 34,
     "entry_certainty": {
       "MEDIUM_HYPOTHESIS": 81
     },

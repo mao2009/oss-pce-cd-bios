@@ -188,8 +188,8 @@ class BootPathDifferentialTest(unittest.TestCase):
 
     def test_normal_dev_has_overrides_including_21_23_2D_32(self):
         ov = overrides(ROOT)
-        # 33 DEV overrides (including $10 AD_RESET, $33 EX_DSPOFF, $47 MA_ATNI).
-        self.assertEqual(len(ov), 33)
+        # 34 DEV overrides (including $10 AD_RESET, $33 EX_DSPOFF, $47 MA_ATNI, $02 CD_BASE).
+        self.assertEqual(len(ov), 34)
         for slot in (0x21, 0x23, 0x2D, 0x32):
             self.assertIn(slot, ov, f"EX slot ${slot:02X} must be in normal DEV 23")
 
@@ -201,20 +201,16 @@ class BootPathDifferentialTest(unittest.TestCase):
                 self.assertEqual(_read_table_target(self.public_rom, slot),
                                  _read_table_target(self.normal, slot))
 
-    def test_public_loader_leaves_02_as_fallback_stub(self):
-        # $02 is NOT wired to a real body in the PUBLIC loader: its table entry
-        # points at its own LDX #$slot fallback (5 bytes). $03 is a DEV override
-        # now, so it is covered by test_public_loader_keeps_18_overrides.
-        for slot in (0x02,):
-            with self.subTest(slot=hex(slot)):
-                target = _read_table_target(self.public_rom, slot)
-                self.assertGreaterEqual(target, 0xE100)
-                off = target - 0xE000
-                self.assertEqual(self.public_rom[off:off + 2], bytes((0xA2, slot)))
-                # And the normal DEV ROM agrees (same stub layout).
-                ntarget = _read_table_target(self.normal, slot)
-                self.assertEqual(self.public_rom[off:off + 5],
-                                 self.normal[ntarget - 0xE000:ntarget - 0xE000 + 5])
+    def test_public_loader_keeps_02_on_linked_override(self):
+        # $02 is a linked DEV override now (PR #1340), like $03: the PUBLIC
+        # loader keeps the same target as the normal DEV ROM (the
+        # php;phx;tma #$40;tax wrapper prologue), not the fallback stub.
+        target = _read_table_target(self.public_rom, 0x02)
+        self.assertEqual(target, _read_table_target(self.normal, 0x02))
+        self.assertGreaterEqual(target, 0xE100)
+        self.assertLessEqual(target, 0xE7FB)
+        off = target - 0xE000
+        self.assertEqual(self.public_rom[off:off + 5], bytes((0x08, 0xDA, 0x43, 0x40, 0xAA)))
 
     def test_public_loader_keeps_33_on_the_linked_overrides_hi_body(self):
         # $33 is a normal DEV override now (#1193): the PUBLIC loader keeps the
