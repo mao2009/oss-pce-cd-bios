@@ -42,7 +42,7 @@ Run: `make stage6-api-entry-integration` (requires `make setup`).
 | Slot | API | Entry | Current result |
 | --- | --- | --- | --- |
 | `$1E` | EX_GETVER (control) | `$E05A` | returns; sentinels `AB CD` |
-| `$02` | CD_BASE | `$E006` | trap `api_unimplemented`, X=`$02`, sentinels `00 00` |
+| `$02` | CD_BASE | `$E006` | returns; sentinels `AB CD` |
 | `$4A` | KEY_BIOS / EX_MEMOPEN | `$E0DE` | trap `api_unimplemented`, X=`$4A`, sentinels `00 00` |
 | `$1D` | BM_FILES | `$E057` | trap `api_unimplemented`, X=`$1D`, sentinels `00 00` |
 
