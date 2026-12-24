@@ -68,9 +68,9 @@ at `tests/fixtures/cd_base/slot_02.s`, and the model is
   CD_BASE semantics (CR60-05). Real-core coverage today: return + sentinel
   preservation (Stage 6 / matched-selection harnesses, incl. SP/MPR/order
   records on the unified path). The `$82/$83` TOC/range error paths and the
-  bank-absent error 9 path are covered by the host model and static guards,
-  **not** by a dedicated real-core assertion -- that gap is recorded, not
-  claimed closed.
+  bank-absent error 9 path are covered by the host model, static guards,
+  and the dedicated real-core cases in
+  `tests/integration/test_cd_base_dev_contract_realcore.py` (Round62).
 - Caller obligations (CR60-03): valid stack in work RAM (entry PHP/PHX and
   the JSR/body pushes write it before any check can run), MPR1 mapping work
   RAM for the `$2400` state writes, `T = 0`. None can be refused safely
@@ -81,8 +81,8 @@ at `tests/fixtures/cd_base/slot_02.s`, and the model is
   here and in the body) are T-sensitive on HuC6280: with T=1 the
   memory-to-memory mode can redirect them to a zero-page address
   (CR62-01, `docs/10-ad-reset-contract.md`); T=0 remains a hard
-  precondition. A pinned-core T=1 characterization (SET consumed by the
-  JSR latch, caller T restored by PLP, contract values observed) is
+  precondition. A pinned-core T=1 characterization (PLP-set T=1 at
+  payload entry, caller T restored by PLP, contract values observed) is
   recorded in `tests/integration/test_cd_base_dev_contract_realcore.py`
   as characterization only, not T=1 support.
 

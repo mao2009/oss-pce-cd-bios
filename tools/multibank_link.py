@@ -28,7 +28,7 @@ OVERLAY_FLOOR = 0xE800
 
 BANK0_SEGMENTS = ("APITABLE", "FALLBACK", "OVERRIDES", "BOOT", "VECTORS")
 # Optional bank0 tail segment for NEW API bodies (above the probe overlay).
-BANK0_OPTIONAL_SEGMENTS = ("OVERRIDES_HI",)
+BANK0_OPTIONAL_SEGMENTS = ("OVERRIDES_HI", "LOGO_CALL")
 
 
 def parse_window(text) -> tuple[int, int]:

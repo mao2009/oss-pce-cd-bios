@@ -123,8 +123,7 @@ class CdBaseDevContractRealCoreTests(unittest.TestCase):
                                "-DLBA_LO=0x45", "-DT1"])
         print(f"T1_CHARACTERIZATION A=${rec[0]:02X} P=${rec[1]:02X} "
               f"X=${rec[2]:02X} Y=${rec[3]:02X} recbase={rec[6:11].hex()}")
-        # Pinned-core characterization snapshot (2026-12-24): SET consumed by
-        # the JSR T-latch, body/wrapper entered with T=0, caller T restored
+        # Pinned-core characterization snapshot (2026-12-24): PLP-set T=1 at payload entry (no SET opcode), body/wrapper entered with T=0, caller T restored
         # by PLP ($56: T=1 preserved, I=1, Z=1, C=0). This does NOT make T=1
         # supported: mid-stream T=1 remains out of contract per
         # docs/10-ad-reset-contract.md (memory-to-memory redirection).

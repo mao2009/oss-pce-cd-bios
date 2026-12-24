@@ -38,7 +38,7 @@
 ; with T=1 the memory-to-memory mode can redirect them to a zero-page
 ; address (docs/10-ad-reset-contract.md). T=0 is therefore a hard caller
 ; precondition, not a formality. A T=1 entry characterization on the
-; pinned core (SET consumed by the JSR latch; caller T restored by PLP)
+; pinned core (T set by PLP at payload entry (no SET opcode); caller T restored by PLP)
 ; is recorded in tests/integration/test_cd_base_dev_contract_realcore.py
 ; and is NOT T=1 support.
 .setcpu "huc6280"
