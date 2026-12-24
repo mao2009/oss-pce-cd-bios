@@ -17,7 +17,7 @@ Grounded inputs from this project's own boot and CD-read code:
 | --- | --- |
 | The normal DEV boot selects the first DATA track and records its INDEX 01 LBA at `TOC_RES+4..6` (LE, 21-bit) with a state byte at `TOC_RES+0` (0 = success) | `src/cd_toc_select.s` (Issue #145) |
 | `recbase0` HI/MID/LO live at `$2400/$2401/$2402`, validity magic `$240B = $A5`, valid bits at `$240C` (bit 0 = recbase0, bit 1 = recbase1) | `src/cd_base_2base.s`, `src/cd_read_commercial.s` |
-| `$02` has no override and its table entry is a fail-closed stub | `docs/stage6-api-entry.md` baseline |
+| `$02` is a linked DEV override since PR #1340 (historically a fail-closed stub; see `docs/stage6-api-entry.md` baseline history) | `src/overrides/slot_02.s`, `src/bank2/code_cd_read.s` CBASE |
 
 Originally unlinked because bank0 capacity is a planning reserve: the `$47` body/dispatcher
 budget tripwire (`tests/host/test_1020_mb_slot47_prepared.py`) needs 62 B of

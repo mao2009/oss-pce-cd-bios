@@ -1,8 +1,8 @@
 """Slot $02 CD_BASE prepared DEV body: model, source shape, size, and non-link guards.
 
-PREPARED / UNLINKED (docs/02-cd-base-dev-contract.md). The reference System Card
-CD_BASE ABI is UNKNOWN; this is a project-defined DEV contract only. No
-src/overrides/slot_02.s exists and no build input references the fixture.
+LINKED DEV (PR #1340; docs/02-cd-base-dev-contract.md). The reference System
+Card CD_BASE ABI is UNKNOWN; this is a project-defined DEV contract only.
+The prepared fixture under tests/fixtures/cd_base/ is not a build input.
 
 Checks:
 - the model matches CD_BASE_DEV_V1 and the fixture's algorithm shape;
