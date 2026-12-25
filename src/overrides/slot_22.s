@@ -18,9 +18,7 @@
 .segment "OVERRIDES"
 .export api_slot_22
 api_slot_22:
-    nop                       ; layout: keeps this override 2 bytes so later overrides
-                              ; keep their link parity (the MA_MUL16S real-core gate
-                              ; requires its trampoline at its PC window; see
-                              ; tests/integration/geargrafx_dev_mul16s.py). NOP
-                              ; touches nothing, so the plain-RTS contract holds.
+    ; Round 70 capacity recovery (#1192): the former layout NOP is removed
+    ; together with the slot_3E layout NOP (2 B total, OVERRIDES end parity
+    ; unchanged). NOP touched nothing, so the plain-RTS contract is identical.
     rts

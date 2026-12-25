@@ -78,12 +78,12 @@ OVERRIDES_HI_START = 0xFF7A
 # requires real bodies for. Any other slot present in src/overrides that is
 # classified as excludable is a DEV-only body/dispatcher and is excluded
 # from G5 builds. Excluding a required slot is a fail-closed error.
-G5_REQUIRED_API_SLOTS = frozenset({0x02, 0x03, 0x24, 0x25, 0x2B, 0x2C, 0x35, 0x36, 0x4A})
+G5_REQUIRED_API_SLOTS = frozenset({0x02, 0x03, 0x24, 0x25, 0x2B, 0x2C, 0x35, 0x36})
 # Slots that may be excluded from G5 builds (DEV-only API bodies or
 # dispatchers that a bank0-only G5 image must not link). A slot present in
 # src/overrides that is neither required nor excludable is NEVER excluded
 # (fail safe): it keeps its real body in G5.
-G5_EXCLUDABLE_API_SLOTS = frozenset({0x01, 0x10, 0x33, 0x3F, 0x42, 0x44, 0x45, 0x47})
+G5_EXCLUDABLE_API_SLOTS = frozenset({0x01, 0x10, 0x33, 0x3F, 0x42, 0x44, 0x45, 0x47, 0x4A})
 G5_PROFILE_ID = "g5-experimental"
 # Decision record (#1216, #1193, #1254, #1020):
 #   $42 MA_DIV16S: excludable from G5 builds. In the normal DEV multibank map
@@ -122,6 +122,11 @@ G5_PROFILE_ID = "g5-experimental"
 #     the G5 loader path does not call the ADPCM reset service, so keeping the
 #     fallback stub preserves every existing G5 pin. The normal DEV ROM links
 #     it; no ABI/JSR/DEV_CALLABLE status changes.
+#   $4A KEY_BIOS/EX_MEMOPEN: excludable from G5 builds (this round; DEV-only).
+#     The normal DEV ROM links the OVERRIDES body (src/overrides/slot_4A.s)
+#     at $E0DE; G5 stub images keep the fail-closed stub byte-identical, and G5
+#     experimental images redirect $E0DE to the unchanged BOOT preservation body
+#     src/ex_memopen.s. No ABI/JSR/DEV_CALLABLE status changes.
 BANK_BYTES = 8192
 IMAGE_BYTES = 256 * 1024
 

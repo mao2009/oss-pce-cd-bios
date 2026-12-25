@@ -53,9 +53,13 @@ class ProductionWiringGuardTests(unittest.TestCase):
         self.assertIn(0x33, overrides())
         self.assertTrue((ROOT / "src" / "overrides" / "slot_33.s").exists())
 
-    def test_no_slot_4A_override_on_disk(self):
-        self.assertNotIn(0x4A, overrides())
-        self.assertFalse((ROOT / "src" / "overrides" / "slot_4A.s").exists())
+    def test_slot_4A_override_is_the_linked_dev_body(self):
+        # $4A EX_MEMOPEN is a normal DEV override now (Round 70), linked in
+        # OVERRIDES. The guard records the linked state instead of absence.
+        self.assertIn(0x4A, overrides())
+        self.assertTrue((ROOT / "src" / "overrides" / "slot_4A.s").exists())
+        text = (ROOT / "src" / "overrides" / "slot_4A.s").read_text(encoding="utf-8")
+        self.assertIn('.segment "OVERRIDES"', text)
 
     def test_experiment_stub_lives_outside_overrides(self):
         stub = ROOT / "tests" / "integration" / "slot02_return_stub.s"

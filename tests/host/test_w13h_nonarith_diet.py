@@ -208,17 +208,18 @@ class NonarithDietStaticTests(unittest.TestCase):
         offsets = {int(off, 16) for off in re.findall(r"\$21([0-9A-Fa-f]{2}),x", source)}
         self.assertEqual({0x01, 0x02, 0x03}, offsets)
 
-    def test_parity_nops_are_kept(self):
-        """slot_22/slot_3E NOPs are surveyed layout, not diet.
+    def test_parity_nops_removed_round70(self):
+        """Round 70 (#1192) removed both layout NOPs as a pair (2 B).
 
-        They hold the H-only-tree OVERRIDES end odd; global parity itself is
-        covered dynamically by the trampoline placement check, but the NOPs
-        stay: removing them is outside this workstream's survey.
+        Removing the pair preserves OVERRIDES end parity; NOPs touched no
+        state. The recovery restores trampoline headroom after the $4A DEV
+        link (14 B -> 16 B, measured). Global parity/safety itself is covered
+        dynamically by the trampoline placement check.
         """
         for name in ("slot_22.s", "slot_3E.s"):
             source = (OVERRIDES / name).read_text(encoding="utf-8")
-            self.assertTrue(re.search(r'(?m)^\s*nop\b', source) is not None,
-                            f"{name} must keep its parity NOP")
+            self.assertIsNone(re.search(r'(?m)^\s*nop\b', source),
+                              f"{name} must not keep its removed parity NOP")
 
     def test_untouched_slots_have_no_diet_markers(self):
         """Only slot_3C/3D/3F carry the class-G diet comment in this workstream."""

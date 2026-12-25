@@ -1,0 +1,172 @@
+"""Stage-6 real-core check of the normal-DEV $4A (KEY_BIOS/EX_MEMOPEN) body.
+
+Synthetic media only. The normal DEV ROM links src/overrides/slot_4A.s in
+OVERRIDES; $E0DE now returns the DEV contract (A=$68, X=$83, P=$00, Y
+preserved, SP/MPR balanced) instead of trapping. This test runs the entry
+TWICE with different entry A/X/Y/P (T=0, I=1; second C=0 vs first C=1),
+records A/X/Y/P/SP/MPR1 after each, asserts the contract cold+warm, plus a
+third immediate call for repeatability.
+"""
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(ROOT / "tools"), str(HERE)]
+
+import geargrafx_1279_ipl_connect as T
+import geargrafx_1274_boot_transition as t
+
+RES = 0x2F00
+
+
+def build_payload() -> bytes:
+    code = bytearray()
+
+    def emit(*bs):
+        code.extend(bs)
+
+    # First call entry
+    emit(0x78)  # SEI
+    emit(0xD8)  # CLD
+    emit(0x38)  # SEC
+    emit(0xA2, 0x22)  # LDX #$22
+    emit(0xA0, 0x33)  # LDY #$33
+    emit(0xA9, 0x05)  # LDA #POPEN (I=1,C=1)
+    emit(0x48)  # PHA
+    emit(0xA9, 0x11)  # LDA #AONE
+    emit(0x28)  # PLP -> entry P (A stays #AONE)
+    emit(0xA9, 0xF8, 0x53, 0x02)  # LDA #$F8; TAM #$02 (MPR1=work RAM)
+    emit(0xA2, 0xFF, 0x9A)  # LDX #$FF; TXS
+    emit(0x20, 0xDE, 0xE0)  # JSR $E0DE
+    # record first
+    emit(0x8D, RES & 0xFF, RES >> 8)  # STA res+0
+    emit(0x8E, (RES + 1) & 0xFF, (RES + 1) >> 8)  # STX
+    emit(0x8C, (RES + 2) & 0xFF, (RES + 2) >> 8)  # STY
+    emit(0x08, 0x68)  # PHP; PLA
+    emit(0x8D, (RES + 3) & 0xFF, (RES + 3) >> 8)  # STA P
+    emit(0xBA, 0x8A, 0x8D, (RES + 4) & 0xFF, (RES + 4) >> 8)  # TSX; TXA; STA SP
+    # MPR1
+    emit(0x43, 0x02)  # TMA #$02
+    emit(0x8D, (RES + 5) & 0xFF, (RES + 5) >> 8)
+
+    # Second call entry (C=0)
+    emit(0x78)  # SEI
+    emit(0xD8)  # CLD
+    emit(0x18)  # CLC
+    emit(0xA2, 0x44)  # LDX
+    emit(0xA0, 0x55)  # LDY
+    emit(0xA9, 0x04)  # POPEN I=1 C=0
+    emit(0x48)
+    emit(0xA9, 0x22)  # A
+    emit(0x28)  # PLP
+    emit(0xA9, 0xF8, 0x53, 0x02)
+    emit(0xA2, 0xFF, 0x9A)
+    emit(0x20, 0xDE, 0xE0)
+    emit(0x8D, (RES + 6) & 0xFF, (RES + 6) >> 8)
+    emit(0x8E, (RES + 7) & 0xFF, (RES + 7) >> 8)
+    emit(0x8C, (RES + 8) & 0xFF, (RES + 8) >> 8)
+    emit(0x08, 0x68)
+    emit(0x8D, (RES + 9) & 0xFF, (RES + 9) >> 8)
+    emit(0xBA, 0x8A, 0x8D, (RES + 10) & 0xFF, (RES + 10) >> 8)
+    emit(0x43, 0x02)
+    emit(0x8D, (RES + 11) & 0xFF, (RES + 11) >> 8)
+
+    # Third call (repeatability) repeat first entry values
+    emit(0x78)
+    emit(0xD8)
+    emit(0x38)
+    emit(0xA2, 0x22)
+    emit(0xA0, 0x33)
+    emit(0xA9, 0x05)
+    emit(0x48)
+    emit(0xA9, 0x11)
+    emit(0x28)  # PLP
+    emit(0xA9, 0xF8, 0x53, 0x02)
+    emit(0xA2, 0xFF, 0x9A)
+    emit(0x20, 0xDE, 0xE0)
+    emit(0x8D, (RES + 12) & 0xFF, (RES + 12) >> 8)
+    emit(0x8E, (RES + 13) & 0xFF, (RES + 13) >> 8)
+    emit(0x8C, (RES + 14) & 0xFF, (RES + 14) >> 8)
+    emit(0x08, 0x68)
+    emit(0x8D, (RES + 15) & 0xFF, (RES + 15) >> 8)
+    emit(0xBA, 0x8A, 0x8D, (RES + 16) & 0xFF, (RES + 16) >> 8)
+    emit(0x43, 0x02)
+    emit(0x8D, (RES + 17) & 0xFF, (RES + 17) >> 8)
+
+    # halt
+    halt_pos = len(code)
+    emit(0x80, 0xFE)
+    return bytes(code), 0x3000 + halt_pos
+
+
+class Stage6Slot4aDev(unittest.TestCase):
+    def test_slot4a_dev_contract(self):
+        code, halt = build_payload()
+        dev = ROOT / "build" / "debug" / "bios-dev"
+        # freshness build
+        stale = not (dev / "dev-only-not-compatible-syscard3.pce").is_file() or not (dev / "dev.lbl").is_file()
+        if not stale:
+            import os
+            rom_mtime = (dev / "dev-only-not-compatible-syscard3.pce").stat().st_mtime
+            src_root = ROOT / "src"
+            newest = 0.0
+            for pat in ("*.s", "*.cfg", "*.inc"):
+                for f in src_root.rglob(pat):
+                    newest = max(newest, f.stat().st_mtime)
+            stale = newest > rom_mtime
+        if stale:
+            import build_rom
+            dev.mkdir(parents=True, exist_ok=True)
+            build_rom.build(dev, mode="debug", root=ROOT)
+        rom_bytes = (dev / "dev-only-not-compatible-syscard3.pce").read_bytes()
+        symbols = t.parse_needed_labels(dev / "dev.lbl", T.NEEDED)
+        out = ROOT / "build" / "debug" / "stage6-slot4a-dev"
+        out.mkdir(parents=True, exist_ok=True)
+        probe = t.compile_probe(out, "geargrafx_cdread_probe.cpp", "geargrafx-stage6-slot4a-probe")
+        with tempfile.TemporaryDirectory(prefix="pce-stage6-slot4a-") as tmp:
+            folder = Path(tmp)
+            labels = out / "labels.txt"
+            labels.write_text("".join(f"{k} {v:04x}\n" for k, v in symbols.items())
+                              + f"ipl_payload_halt {halt:04x}\n", encoding="ascii")
+            disc = T.build_ipl_disc(folder / "slot4a", T.INDEX01, payload=code)
+            variant = folder / "slot4a.pce"
+            variant.write_bytes(rom_bytes)
+            records = t.execute(probe, variant, disc, labels, t.STEP_BUDGET)
+        self.assertEqual([r["cycle"] for r in records["RUN"]], ["cold", "warm"])
+        for run in records["RUN"]:
+            t.check_halt_confirmation(run)
+            self.assertEqual(run["reason"], "ipl_payload_halt", run)
+            self.assertEqual(run["pc"], halt, run)
+            buf = bytes.fromhex(run["buffer_hex"])
+            at = RES - t.BUFFER_BASE
+            chunk = buf[at:at + 18]
+            # first
+            a, x, y, p, sp, mpr1 = chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5]
+            self.assertEqual((a, x), (0x68, 0x83), run)
+            self.assertEqual(p & ~0x10, 0x00, run)
+            self.assertEqual(y, 0x33, run)
+            self.assertEqual(mpr1, 0xF8, run)
+            # second
+            a2, x2, y2, p2, sp2, mpr12 = chunk[6], chunk[7], chunk[8], chunk[9], chunk[10], chunk[11]
+            self.assertEqual((a2, x2), (0x68, 0x83), run)
+            self.assertEqual(p2 & ~0x10, 0x00, run)
+            self.assertEqual(y2, 0x55, run)
+            self.assertEqual(mpr12, 0xF8, run)
+            # third
+            a3, x3, y3, p3, sp3, mpr13 = chunk[12], chunk[13], chunk[14], chunk[15], chunk[16], chunk[17]
+            self.assertEqual((a3, x3), (0x68, 0x83), run)
+            self.assertEqual(p3 & ~0x10, 0x00, run)
+            self.assertEqual(y3, 0x33, run)
+            self.assertEqual(mpr13, 0xF8, run)
+            # SP balanced (all same pre value FF)
+            self.assertEqual(sp, 0xFF, run)
+            self.assertEqual(sp2, 0xFF, run)
+            self.assertEqual(sp3, 0xFF, run)
+
+
+if __name__ == "__main__":
+    unittest.main()

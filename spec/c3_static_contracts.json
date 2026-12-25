@@ -89,6 +89,7 @@
       "src/overrides/slot_45.s",
       "src/overrides/slot_46.s",
       "src/overrides/slot_47.s",
+      "src/overrides/slot_4A.s",
       "src/overrides/slot_4F.s",
       "src/trampoline/multibank_dispatcher_41.s",
       "src/trampoline/multibank_dispatcher_4F.s",
@@ -958,6 +959,11 @@
           "reason": "caller MPR6 saved in X (TMA #$40 / TAX) and restored on shared restore path (success/error/bank-absent) before return"
         }
       ],
+      "transfers": []
+    },
+    "src/overrides/slot_4A.s": {
+      "role": "api",
+      "tam": [],
       "transfers": []
     }
   }

@@ -527,16 +527,15 @@ class JoyrepGuardTest(unittest.TestCase):
                   "mpr": [0x00, 0xF8, 0x01, 0x02, 0x03, 0x04, 0x05, 0x00]}
         self.assertEqual(joyrep_model(before), before)
 
-    def test_body_is_layout_nop_then_rts_with_no_memory_operand(self):
+    def test_body_is_plain_rts_with_no_memory_operand(self):
         # Grounded pins only (no bare shape pin): the plain-RTS contract is
         # documented in the src/overrides/slot_22.s header (in/out/kept/stack:
         # "a plain RTS with no observable work", "No zero-page, work-RAM,
         # VRAM, PSG, joypad, VDC, CD, ADPCM, or BURAM state is touched") and
         # in docs/api-inventory.md ($22 row: literature describes a plain
-        # RTS; Issue #44). The leading NOP is the same file's documented
-        # minimal-stub discipline -- 2-byte link parity for the MA_MUL16S
-        # trampoline gate, "NOP touches nothing, so the plain-RTS contract
-        # holds" -- pinned identically by
+        # RTS; Issue #44). Round 70 capacity recovery (#1192) removed the
+        # former leading layout NOP (paired with slot_3E; NOP touched
+        # nothing, plain-RTS contract unchanged), pinned identically by
         # tests/host/test_api_joyrep_dev.py::AssemblyStaticTests. The no-"$"
         # check is the header's no-state-touched clause, not aesthetics.
         lines = []
@@ -545,7 +544,7 @@ class JoyrepGuardTest(unittest.TestCase):
             if not code or code.startswith(".") or code.startswith("api_slot_22:"):
                 continue
             lines.append(code)
-        self.assertEqual(lines, ["nop", "rts"])
+        self.assertEqual(lines, ["rts"])
         self.assertNotRegex("\n".join(lines), r"\$")
 
     def test_joyrep_ledger_entry_names_plain_rts_without_unknown(self):

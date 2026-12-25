@@ -66,13 +66,13 @@ FLOOR = 0xE800  # first reserved probe-overlay address (tools/diagnostics.py)
 # imports are refused inside a bank and bank6 has ample space (multibank-first),
 # so $41 carries its own inline tail and $4F keeps its local epilogue. Only the
 # $3E INC diet (-2B) remains measurable in bank0.
-DIET_MODULE_SIZES = {"slot_41.o": 0x4D, "slot_3E.o": 0x32, "slot_4F.o": 0x4D}
+DIET_MODULE_SIZES = {"slot_41.o": 0x4D, "slot_3E.o": 0x31, "slot_4F.o": 0x4D}  # $3E: 0x32 after INC diet, -1B Round70 parity-NOP removal
 # Pre-diet linked sizes of the same bank0 modules. slot_41.o/slot_4F.o are
 # dispatchers in both trees (no W14-G delta); slot_3E.o was 0x34 before INC.
 PRE_DIET_MODULE_SIZES = {"slot_41.o": 0x4D, "slot_3E.o": 0x34, "slot_4F.o": 0x4D}
 # Linked-byte savings per module: INC(3) replaces LDA# + STA (5) for $3E.
 # The $41/$4F shared-tail saving is not applied in the bank6 layout (documented above).
-EXPECTED_SAVINGS = {"slot_41.o": 0, "slot_3E.o": 2, "slot_4F.o": 0}
+EXPECTED_SAVINGS = {"slot_41.o": 0, "slot_3E.o": 3, "slot_4F.o": 0}  # INC -2B plus Round70 NOP -1B
 # Bank6 CODE bytes per migrated body (bank6.map; file offset == CPU address).
 BANK6_MODULE_SIZES = {"slot_41_bank6.o": 0x4F, "slot_43_bank6.o": 0x8F, "slot_4F_bank6.o": 0x8A}
 TAIL = bytes((0x68, 0x68, 0x7A, 0x28, 0x60))  # pla,pla,ply,plp,rts
@@ -121,7 +121,7 @@ def _bank6_symbol(dbg_text, name):
 
 
 def local_diet_holds(module_sizes):
-    """W14-G diet predicate: exact owned-module sizes with the 2+2+0 savings."""
+    """W14-G diet predicate: exact owned-module sizes with the 3+2+0 savings (incl. Round70 NOP)."""
     try:
         diet = {name: module_sizes[name] for name in DIET_MODULE_SIZES}
     except KeyError:
@@ -175,7 +175,7 @@ class DietScopingRedTests(unittest.TestCase):
             else:
                 self.assertFalse(local_diet_holds(sizes), name)
         # The accounted savings are exactly the claimed -4B.
-        self.assertEqual(sum(EXPECTED_SAVINGS.values()), 2)  # bank0: $3E INC only
+        self.assertEqual(sum(EXPECTED_SAVINGS.values()), 3)  # bank0: $3E INC (-2B) + Round70 NOP (-1B)
 
     def test_old_global_pins_red_on_diet_shifted_layouts(self):
         # The W14-G-only layout the old pins were written against holds them.
@@ -226,7 +226,7 @@ class W14GDietBuildTests(unittest.TestCase):
                              f"(pre-diet {PRE_DIET_MODULE_SIZES[name]:#04x}, "
                              f"saving {EXPECTED_SAVINGS[name]}B)")
         self.assertTrue(local_diet_holds(self.modules))
-        self.assertEqual(sum(EXPECTED_SAVINGS.values()), 2)  # bank0: $3E INC only
+        self.assertEqual(sum(EXPECTED_SAVINGS.values()), 3)  # bank0: $3E INC (-2B) + Round70 NOP (-1B)
 
     def test_shared_epilogue_linkage(self):
         # #1241: the bodies live in bank6, and mul16s_epilogue is no longer a
@@ -263,8 +263,8 @@ class W14GDietBuildTests(unittest.TestCase):
         code = self.data[body:body + self.modules["slot_3E.o"]]
         self.assertIn(bytes((0xEE, 0x00, 0x25)), code)  # INC $2500
         self.assertNotIn(bytes((0xA9, 0x01, 0x8D, 0x00, 0x25)), code)  # LDA #1 / STA gone
-        self.assertEqual(code[-1], 0x60)  # still ends RTS (layout parity NOP kept)
-        self.assertIn(bytes((0xEA,)), code)  # the MUL16S-window parity NOP is untouched
+        self.assertEqual(code[-1], 0x60)  # still ends RTS
+        self.assertNotIn(bytes((0xEA,)), code)  # Round70 capacity: parity NOP removed with slot_22 (pair removal, end parity unchanged)
 
     def test_linked_global_floor_and_trampoline_dynamic(self):
         """GLOBAL safety, dynamic: contiguity, $E800 floor, live trampoline.

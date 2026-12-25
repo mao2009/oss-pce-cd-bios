@@ -1486,16 +1486,25 @@
       "candidate_name": "KEY_BIOS / EX_MEMOPEN",
       "state": "NOT_READY",
       "abi_contract": {
-        "status": "UNKNOWN",
-        "note": "reference System Card contract not verified; DEV-only project spec"
+        "note": "reference contract not verified; DEV-only project spec from genuine observation",
+        "status": "UNKNOWN"
       },
-      "implementation": null,
-      "host_evidence": [],
-      "real_core_evidence": [],
+      "implementation": {
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own DEV body in OVERRIDES; contract docs/research/r70-4a-dev-contract.md; based on genuine natural-path observation records; NOT DEV_CALLABLE, no owner approval recorded; genuine ABI remains UNKNOWN",
+        "source": "src/overrides/slot_4A.s"
+      },
+      "host_evidence": [
+        "tests/host/test_slot4a_dev_contract.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/test_stage6_slot4a_dev.py"
+      ],
       "approval": {
         "approved_by": null,
         "review_ref": null
-      }
+      },
+      "note": "DEV ROM implemented (real override linked); NOT_READY until owner approval is recorded. Genuine System Card ABI remains UNKNOWN."
     },
     {
       "id": 75,
