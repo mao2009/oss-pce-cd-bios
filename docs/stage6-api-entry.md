@@ -44,7 +44,7 @@ Run: `make stage6-api-entry-integration` (requires `make setup`).
 | `$1E` | EX_GETVER (control) | `$E05A` | returns; sentinels `AB CD` |
 | `$02` | CD_BASE | `$E006` | returns; sentinels `AB CD` |
 | `$4A` | KEY_BIOS / EX_MEMOPEN | `$E0DE` | trap `api_unimplemented`, X=`$4A`, sentinels `00 00` |
-| `$1D` | BM_FILES | `$E057` | trap `api_unimplemented`, X=`$1D`, sentinels `00 00` |
+| `$1D` | BM_FILES | `$E057` | returns; sentinels `AB CD` (BM_FILES_DEV_V1, project-defined) |
 
 The exact stub address is link-derived (`api_unimplemented` from `dev.lbl`),
 never hardcoded. If a slot gains an override, the test refuses with an explicit

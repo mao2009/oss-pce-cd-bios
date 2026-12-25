@@ -43,8 +43,8 @@ from api_halt_classify import API_UNIMPLEMENTED_HALT, classify, implemented_slot
 PRES = 0x2F80
 MARK_A = 0xAB
 MARK_B = 0xCD
-CONTROLS = ((0x1E, "ex_getver"), (0x02, "cd_base"))
-TRAPS = ((0x4A, "key_bios_ex_memopen"), (0x1D, "bm_files"))
+CONTROLS = ((0x1E, "ex_getver"), (0x02, "cd_base"), (0x1D, "bm_files"))
+TRAPS = ((0x4A, "key_bios_ex_memopen"),)
 
 
 def entry_of(slot: int) -> int:
@@ -58,6 +58,8 @@ def payload(entry: int) -> bytes:
         0xA9, 0x00,              # lda #$00
         0x8D, PRES & 0xFF, PRES >> 8,        # sta $2F80
         0x8D, (PRES + 1) & 0xFF, (PRES + 1) >> 8,  # sta $2F81
+        0xA2, 0x00,              # ldx #$00 (buffer lo for $1D DEV)
+        0xA0, 0x34,              # ldy #$34 (buffer hi -> $3400)
         0x20, entry & 0xFF, entry >> 8,      # jsr entry
         0xA9, MARK_A, 0x8D, PRES & 0xFF, PRES >> 8,
         0xA9, MARK_B, 0x8D, (PRES + 1) & 0xFF, (PRES + 1) >> 8,

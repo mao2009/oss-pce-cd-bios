@@ -517,3 +517,237 @@ cd_base_entry:
 @ok:
     clc
     rts
+
+; BM_FILES DEV body (slot $1D) in bank2 BMFILES segment (Round 64).
+; Project-defined contract BM_FILES_DEV_V1. NOT reference ABI (genuine
+; $1D semantics UNKNOWN/BLOCKED, Issue #39). DEV ONLY, NOT DEV_CALLABLE.
+; Entry via bank0 wrapper src/overrides/slot_1D.s (MPR6=bank2, JSR $C900).
+; Preconditions (caller obligations): T=0, valid stack in work RAM under
+; MPR1=$F8. Entry PHP/PHA/PHX/PHY push before any validation.
+; Inputs: X=buffer lo, Y=buffer hi ($2000-$3FFF). Scratch: zp $F0-$F7 and
+; $20FA/$20FB. Read-only: no BRAM/MMIO writes. See slot_1D.s header and
+; docs/research/r64-bram-1d-dev-contract.md for the full contract.
+.setcpu "huc6280"
+.segment "BMFILES"
+.export bm_files_dev_entry
+
+DEV_BM_BAD_MAGIC = $01
+DEV_BM_CORRUPT   = $02
+DEV_BM_BAD_BUF   = $03
+
+ZP_PTR_LO  = $F0
+ZP_PTR_HI  = $F1
+ZP_DST_LO  = $F2
+ZP_DST_HI  = $F3
+ZP_COUNT   = $F4
+ZP_LEFT    = $F5
+ZP_TMP     = $F6
+ZP_TMP_HI  = $F7
+AB_BUF_LO  = $20FA
+AB_BUF_HI  = $20FB
+
+bm_files_dev_entry:
+    php
+    pha
+    phx
+    phy
+    tma #$10
+    pha
+    sei
+    stx AB_BUF_LO
+    sty AB_BUF_HI
+    lda #$F7
+    tam #$10
+    lda AB_BUF_HI
+    cmp #$20
+    bcs @buf_lo_ok
+    jmp @err3
+@buf_lo_ok:
+    cmp #$40
+    bcc @buf_hi_ok
+    jmp @err3
+@buf_hi_ok:
+    lda $2000
+    cmp #$48
+    beq @magic1_ok
+    jmp @err1
+@magic1_ok:
+    lda $2001
+    cmp #$55
+    beq @magic2_ok
+    jmp @err1
+@magic2_ok:
+    lda $2002
+    cmp #$42
+    beq @magic3_ok
+    jmp @err1
+@magic3_ok:
+    lda $2003
+    cmp #$4D
+    beq @magic4_ok
+    jmp @err1
+@magic4_ok:
+    lda $2004
+    cmp #$00
+    beq @magic5_ok
+    jmp @err1
+@magic5_ok:
+    lda $2005
+    cmp #$A0
+    beq @magic6_ok
+    jmp @err1
+@magic6_ok:
+    lda $2006
+    cmp #$10
+    beq @magic7_ok
+    jmp @err1
+@magic7_ok:
+    lda $2007
+    cmp #$80
+    beq @magic8_ok
+    jmp @err1
+@magic8_ok:
+    lda #$08
+    sta ZP_PTR_LO
+    lda #$20
+    sta ZP_PTR_HI
+    lda #$00
+    sta ZP_COUNT
+@pass1:
+    lda ZP_PTR_HI
+    cmp #$28
+    bcc @bounds_ok
+    jmp @err2
+@bounds_ok:
+    ldy #$00
+    lda (ZP_PTR_LO),Y
+    beq @pass1_done
+    lda ZP_PTR_HI
+    cmp #$27
+    bcc @entry_ok
+    bne @entry_bad
+    lda ZP_PTR_LO
+    cmp #$F3
+    bcc @entry_ok
+@entry_bad:
+    jmp @err2
+@entry_ok:
+    ldy #$01
+@name_scan:
+    lda (ZP_PTR_LO),Y
+    beq @name_ok
+    iny
+    cpy #$0C
+    bne @name_scan
+    jmp @err2
+@name_ok:
+    inc ZP_COUNT
+    lda ZP_PTR_LO
+    clc
+    adc #14
+    sta ZP_PTR_LO
+    lda ZP_PTR_HI
+    adc #$00
+    sta ZP_PTR_HI
+    bra @pass1
+@pass1_done:
+    lda #$00
+    sta ZP_TMP
+    sta ZP_TMP_HI
+    ldx ZP_COUNT
+    beq @needed_done
+@needed_loop:
+    lda ZP_TMP
+    clc
+    adc #14
+    sta ZP_TMP
+    lda ZP_TMP_HI
+    adc #$00
+    sta ZP_TMP_HI
+    dex
+    bne @needed_loop
+@needed_done:
+    lda AB_BUF_LO
+    clc
+    adc ZP_TMP
+    sta ZP_TMP
+    lda AB_BUF_HI
+    adc ZP_TMP_HI
+    sta ZP_TMP_HI
+    cmp #$40
+    bcc @capacity_ok
+    bne @cap_bad
+    lda ZP_TMP
+    beq @capacity_ok
+@cap_bad:
+    jmp @err3
+@capacity_ok:
+    lda AB_BUF_LO
+    sta ZP_DST_LO
+    lda AB_BUF_HI
+    sta ZP_DST_HI
+    lda ZP_COUNT
+    sta ZP_LEFT
+    lda #$08
+    sta ZP_PTR_LO
+    lda #$20
+    sta ZP_PTR_HI
+@pass2:
+    lda ZP_LEFT
+    beq @success
+    ldy #$00
+@copy_loop:
+    lda (ZP_PTR_LO),Y
+    sta (ZP_DST_LO),Y
+    iny
+    cpy #14
+    bne @copy_loop
+    lda ZP_PTR_LO
+    clc
+    adc #14
+    sta ZP_PTR_LO
+    lda ZP_PTR_HI
+    adc #$00
+    sta ZP_PTR_HI
+    lda ZP_DST_LO
+    clc
+    adc #14
+    sta ZP_DST_LO
+    lda ZP_DST_HI
+    adc #$00
+    sta ZP_DST_HI
+    dec ZP_LEFT
+    bra @pass2
+@success:
+    lda ZP_COUNT
+    sta $1D                   ; count out via zp $1D (wrapper reads it)
+    pla
+    tam #$10
+    ply
+    plx
+    pla
+    plp
+    lda #$00
+    clc
+    ora #$00
+    rts
+@err1:
+    lda #DEV_BM_BAD_MAGIC
+    bra @fail
+@err2:
+    lda #DEV_BM_CORRUPT
+    bra @fail
+@err3:
+    lda #DEV_BM_BAD_BUF
+@fail:
+    sta ZP_TMP
+    pla
+    tam #$10
+    ply
+    plx
+    pla
+    plp
+    lda ZP_TMP
+    sec
+    ora #$00
+    rts
