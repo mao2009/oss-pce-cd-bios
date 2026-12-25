@@ -275,6 +275,8 @@ jobs:
         run: make setup
       - name: Build original HuCARD fixture
         run: make build
+      - name: Build DEV ROM for shard tests that read build/debug
+        run: make dev-rom
       - name: Real-core shard 1 with evidence (fail-closed)
         run: python3 tools/ci_sharding.py run-shard --shard rc-1 --evidence-out intermediate/shard-rc-1/evidence.json
       - name: Upload real-core shard 1 evidence (intermediate)
