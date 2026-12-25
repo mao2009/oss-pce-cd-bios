@@ -145,3 +145,146 @@ class TestReviewFixesRound62(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+DEFAULT_ROM_CR62 = ROOT / "build" / "debug" / "bios-dev" / "dev-only-not-compatible-syscard3.pce"
+STAGE6_EVIDENCE_CR62 = ROOT / "build" / "debug" / "stage6-api-entry" / "evidence.json"
+
+
+class TestResolveSourceRevisionCR6202(unittest.TestCase):
+    def test_explicit_all_zero_blocked(self):
+        self.assertEqual(adapter.resolve_source_revision("0" * 40, lambda: "c" * 40),
+                         ("0" * 40, True))
+
+    def test_explicit_valid_not_blocked(self):
+        self.assertEqual(adapter.resolve_source_revision("c" * 40, lambda: "0" * 40),
+                         ("c" * 40, False))
+
+    def test_explicit_bad_format_blocked(self):
+        self.assertEqual(adapter.resolve_source_revision("zzz", lambda: "c" * 40),
+                         ("0" * 40, True))
+
+    def test_auto_all_zero_blocked(self):
+        self.assertEqual(adapter.resolve_source_revision(None, lambda: "0" * 40),
+                         ("0" * 40, True))
+
+    def test_auto_valid_not_blocked(self):
+        self.assertEqual(adapter.resolve_source_revision(None, lambda: "c" * 40),
+                         ("c" * 40, False))
+
+
+class TestInvalidateStaleOutputsCR6201(unittest.TestCase):
+    def test_removes_only_known_files(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td)
+            for name in adapter.STALE_OUTPUT_NAMES:
+                (out / name).write_text("stale", encoding="utf-8")
+            (out / "keep.txt").write_text("keep", encoding="utf-8")
+            stage6 = Path(td) / "stage6" / "evidence.json"
+            stage6.parent.mkdir()
+            stage6.write_text("stale", encoding="utf-8")
+            adapter.invalidate_stale_outputs(out, stage6)
+            for name in adapter.STALE_OUTPUT_NAMES:
+                self.assertFalse((out / name).exists(), name)
+            self.assertFalse(stage6.exists())
+            self.assertTrue((out / "keep.txt").exists())
+
+
+class TestStalePassInvalidationCR6201(unittest.TestCase):
+    def test_stale_pass_and_manifest_gone_on_missing_rom(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "out"
+            out.mkdir()
+            (out / "test-evidence-v3.json").write_text(json.dumps({"result": "PASS"}))
+            (out / "MANIFEST.sha256").write_text("deadbeef  x\n")
+            rom = Path(td) / "missing.pce"
+            rc = adapter.main(["--rom", str(rom), "--out-dir", str(out),
+                               "--source-revision", "c" * 40])
+            self.assertEqual(rc, 2)
+            v3 = json.loads((out / "test-evidence-v3.json").read_text())
+            self.assertEqual(v3["result"], "BLOCKED")
+            self.assertFalse((out / "MANIFEST.sha256").exists())
+
+
+@unittest.skipUnless(DEFAULT_ROM_CR62.is_file(), "default rom missing")
+class TestCorruptStage6CannotPassCR6201(unittest.TestCase):
+    def test_corrupt_stage6_evidence_cannot_pass(self):
+        import subprocess
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "out"
+            saved = STAGE6_EVIDENCE_CR62.read_bytes() if STAGE6_EVIDENCE_CR62.exists() else None
+            real_run = subprocess.run
+            try:
+                def fake_run(cmd, *a, **k):
+                    if (isinstance(cmd, (list, tuple)) and len(cmd) >= 2
+                            and "geargrafx_stage6_api_entry.py" in str(cmd[1])):
+                        STAGE6_EVIDENCE_CR62.parent.mkdir(parents=True, exist_ok=True)
+                        STAGE6_EVIDENCE_CR62.write_text("{not json", encoding="utf-8")
+                        return subprocess.CompletedProcess(cmd, 0)
+                    return real_run(cmd, *a, **k)
+
+                with patch.object(adapter.subprocess, "run", side_effect=fake_run):
+                    rc = adapter.main(["--out-dir", str(out), "--source-revision", "c" * 40])
+                self.assertNotEqual(rc, 0)
+                v3 = json.loads((out / "test-evidence-v3.json").read_text())
+                self.assertEqual(v3["result"], "FAIL")
+                self.assertEqual(v3.get("reason"), "INVALID_INPUT")
+            finally:
+                if saved is None:
+                    try:
+                        STAGE6_EVIDENCE_CR62.unlink()
+                    except FileNotFoundError:
+                        pass
+                else:
+                    STAGE6_EVIDENCE_CR62.write_bytes(saved)
+
+
+@unittest.skipUnless(DEFAULT_ROM_CR62.is_file(), "default rom missing")
+class TestAllZeroSourceRevisionCannotPassCR6202(unittest.TestCase):
+    def test_explicit_all_zero_never_passes(self):
+        import hashlib
+        import subprocess
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "out"
+            rom_sha = hashlib.sha256(DEFAULT_ROM_CR62.read_bytes()).hexdigest()
+            saved = STAGE6_EVIDENCE_CR62.read_bytes() if STAGE6_EVIDENCE_CR62.exists() else None
+            real_run = subprocess.run
+            try:
+                def fake_run(cmd, *a, **k):
+                    if (isinstance(cmd, (list, tuple)) and len(cmd) >= 2
+                            and "geargrafx_stage6_api_entry.py" in str(cmd[1])):
+                        STAGE6_EVIDENCE_CR62.parent.mkdir(parents=True, exist_ok=True)
+                        ev = {
+                            "status": "PASS",
+                            "rom_sha256": rom_sha,
+                            "geargrafx_revision": "deadbeef" * 5,
+                            "cases": {},
+                        }
+                        STAGE6_EVIDENCE_CR62.write_text(json.dumps(ev), encoding="utf-8")
+                        return subprocess.CompletedProcess(cmd, 0)
+                    return real_run(cmd, *a, **k)
+
+                with patch.object(adapter.subprocess, "run", side_effect=fake_run):
+                    rc = adapter.main(["--out-dir", str(out),
+                                       "--source-revision", "0" * 40])
+                self.assertNotEqual(rc, 0)
+                v3 = json.loads((out / "test-evidence-v3.json").read_text())
+                self.assertNotEqual(v3["result"], "PASS")
+            finally:
+                if saved is None:
+                    try:
+                        STAGE6_EVIDENCE_CR62.unlink()
+                    except FileNotFoundError:
+                        pass
+                else:
+                    STAGE6_EVIDENCE_CR62.write_bytes(saved)

@@ -145,6 +145,52 @@ def bdk_explicit_missing(bdk_arg, bdk_selected):
 
 classify_outcomes = classify_outcome
 
+STALE_OUTPUT_NAMES = ("test-evidence-v3.json", "evidence.json", "trace.jsonl", "MANIFEST.sha256")
+
+
+def resolve_source_revision(arg, git_head_fn):
+    """Resolve source revision and whether it is blocked/unknown.
+
+    Returns (rev, blocked). Bad format -> all-zero + blocked; an all-zero
+    revision (explicit or auto) -> blocked; valid non-zero -> not blocked.
+    """
+    if arg is None:
+        try:
+            rev = git_head_fn()
+        except Exception:
+            rev = "0" * 40
+        if not (isinstance(rev, str) and len(rev) == 40
+                and all(c in "0123456789abcdef" for c in rev)):
+            rev = "0" * 40
+        return rev, rev == "0" * 40
+    if re.fullmatch(r"[0-9a-f]{40}", arg):
+        rev = arg
+        return rev, rev == "0" * 40
+    return "0" * 40, True
+
+
+def invalidate_stale_outputs(out_dir, stage6_evidence_path=None):
+    """Remove only the known stale output files (exact names) and optional stage6 evidence."""
+    out_dir = Path(out_dir)
+    for name in STALE_OUTPUT_NAMES:
+        p = out_dir / name
+        try:
+            p.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            pass
+    if stage6_evidence_path is not None:
+        p = Path(stage6_evidence_path)
+        try:
+            p.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            pass
+    return None
+
+
 
 def _slot_values_from_cases(cases):
     mapping = {}
@@ -243,21 +289,13 @@ def main(argv=None):
     rom = Path(args.rom) if args.rom else ROOT / "build" / mode / "bios-dev" / "dev-only-not-compatible-syscard3.pce"
     out_dir = Path(args.out_dir) if args.out_dir else ROOT / "build" / mode / "biosdevkit-pce"
     out_dir.mkdir(parents=True, exist_ok=True)
+    invalidate_stale_outputs(out_dir)
 
     run_id = args.run_id if args.run_id else uuid.uuid4().hex
 
     # source revision
-    source_blocked = False
-    if args.source_revision is not None:
-        if re.fullmatch(r"[0-9a-f]{40}", args.source_revision):
-            source_revision = args.source_revision
-        else:
-            source_revision = "0" * 40
-            source_blocked = True
-    else:
-        source_revision = git_head(ROOT)
-        if source_revision == "0" * 40:
-            source_blocked = True
+    source_revision, source_blocked = resolve_source_revision(
+        args.source_revision, lambda: git_head(ROOT))
 
     def _v3(result, reason=None, **kw):
         result, reason = coerce_blocked(result, reason, source_blocked)
@@ -371,6 +409,7 @@ def main(argv=None):
     # run harness
     harness_cmd = [sys.executable, str(ROOT / "tests" / "integration" / "geargrafx_stage6_api_entry.py"), "--mode", mode]
     stage6_evidence_path = ROOT / "build" / mode / "stage6-api-entry" / "evidence.json"
+    invalidate_stale_outputs(out_dir, stage6_evidence_path)
     try:
         proc = subprocess.run(harness_cmd, cwd=ROOT, capture_output=True, text=True, timeout=args.timeout)
     except subprocess.TimeoutExpired:
@@ -420,7 +459,20 @@ def main(argv=None):
         _write_json(out_dir / "evidence.json", summary)
         return 1
 
-    stage6 = json.loads(stage6_evidence_path.read_text(encoding="utf-8"))
+    try:
+        stage6 = json.loads(stage6_evidence_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        v3 = _v3(
+            "FAIL", "INVALID_INPUT",
+            rom_sha256=rom_sha, source_revision=source_revision,
+            run_id=run_id, biosdevkit_validation=bdk_validation,
+            biosdevkit_binary_sha256=bdk_sha, geargrafx_revision="",
+        )
+        _write_json(out_dir / "test-evidence-v3.json", v3)
+        summary = dict(v3)
+        summary["exit_code"] = 1
+        _write_json(out_dir / "evidence.json", summary)
+        return 1
     geargrafx_revision = stage6.get("geargrafx_revision")
 
     # rom match
