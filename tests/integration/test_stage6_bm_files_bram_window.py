@@ -133,6 +133,8 @@ def _get_probe(out):
 
 
 def _run_case(test, with_sed: bool, expect_d_bit: int, buf_addr: int = 0x3400, cdstate: bool = False):
+    import sys as _sys
+    print("CASE-START", hex(buf_addr), cdstate, flush=True)
     code, halt_off = build_payload(with_sed, buf_addr=buf_addr, cdstate=cdstate)
     halt = 0x3000 + halt_off
     dev = ROOT / "build" / "debug" / "bios-dev"
@@ -150,10 +152,12 @@ def _run_case(test, with_sed: bool, expect_d_bit: int, buf_addr: int = 0x3400, c
         variant = folder / "case.pce"
         variant.write_bytes(rom_bytes)
         print("CDSTATE-EXEC-START buf=", hex(buf_addr), flush=True)
+        _sys.stderr.write(f"CDSTATE-STDERR-START buf={buf_addr:#x}\n")
         try:
             records = t.execute(probe, variant, disc, labels, t.STEP_BUDGET)
         except Exception as exc:
             print("CDSTATE-EXEC-ERROR", type(exc).__name__, str(exc)[:300], flush=True)
+            _sys.stderr.write(f"CDSTATE-STDERR-ERROR {type(exc).__name__}: {exc!r:.300}\n")
             raise
         print("CDSTATE-EXEC-DONE runs=", [(r.get("cycle"), r.get("reason")) for r in records.get("RUN", [])], flush=True)
     test.assertEqual([r["cycle"] for r in records["RUN"]], ["cold", "warm"])
