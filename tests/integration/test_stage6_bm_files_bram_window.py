@@ -152,9 +152,6 @@ class BmFilesBramWindow(unittest.TestCase):
         _run_case(self, with_sed=True, expect_d_bit=0x08)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 def build_payload_cdstate(buf_addr: int) -> bytes:
     """Payload for CR65-01: stamp CD state $2400-$240F, call $1D with the
@@ -163,7 +160,7 @@ def build_payload_cdstate(buf_addr: int) -> bytes:
     def emit(*bs):
         code.extend(bs)
     emit(0xA9, 0x00)
-    for a in (0x2F80, 0x2F81, 0x2F83, 0x2F84, 0x2F85):
+    for a in (0x2F80, 0x2F81, 0x2F83, 0x2F84, 0x2F85, *range(0x2F90, 0x2FA0)):
         emit(0x8D, a & 0xFF, a >> 8)
     # stamp CD state pattern $5A..$69 at $2400-$240F
     for i in range(16):
@@ -181,6 +178,14 @@ def build_payload_cdstate(buf_addr: int) -> bytes:
     emit(0x08, 0x68, 0x29, 0x01, 0x8D, 0x83, 0x2F)  # php pla and#1 -> $2F83 (carry)
     emit(0xAD, 0x00, 0x24, 0x8D, 0x84, 0x2F)        # lda $2400 -> $2F84
     emit(0xAD, 0x0F, 0x24, 0x8D, 0x85, 0x2F)        # lda $240F -> $2F85
+    # copy full CD-state pattern $2400-$240F -> $2F90-$2F9F (CR66-01)
+    emit(0xA2, 0x00)                                # ldx #0
+    _loop = len(code)
+    emit(0xBD, 0x00, 0x24, 0x9D, 0x90, 0x2F)        # lda $2400,x; sta $2F90,x
+    emit(0xE8, 0xE0, 0x10)                          # inx; cpx #16
+    _bne = len(code)
+    emit(0xD0, 0x00)                                # bne loop (patched)
+    code[_bne + 1] = (_loop - (_bne + 2)) & 0xFF
     emit(0xA9, 0xA1, 0x8D, 0x80, 0x2F)
     emit(0x20, 0x5A, 0xE0)    # jsr $E05A
     emit(0xA9, 0xA2, 0x8D, 0x81, 0x2F)
@@ -217,9 +222,11 @@ def _run_cdstate_case(test, buf_addr: int):
         test.assertEqual(at(0x2F80), b"\xa1")
         test.assertEqual(at(0x2F81), b"\xa2", "downstream $1E not reached")
         test.assertEqual(at(0x2F83), b"\x01", "expected C=1 refusal for CD-state buffer")
-        # $2400 is below the snapshot base; payload records first/last bytes
+        # $2400 is below the snapshot base; payload copies all 16 bytes
         test.assertEqual(at(0x2F84), b"\x5a", "CD state first byte modified")
         test.assertEqual(at(0x2F85), b"\x69", "CD state last byte modified")
+        test.assertEqual(at(0x2F90, 16), bytes(0x5A + i for i in range(16)),
+                         "CD state $2400-$240F not fully intact")
 
 
 class BmFilesCdStateProtection(unittest.TestCase):
@@ -228,3 +235,5 @@ class BmFilesCdStateProtection(unittest.TestCase):
 
     def test_buf_crossing_2400_refused(self):
         _run_cdstate_case(self, 0x23F8)
+if __name__ == "__main__":
+    unittest.main()

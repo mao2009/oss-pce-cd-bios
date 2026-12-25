@@ -37,9 +37,8 @@ api_slot_1D:
     sei
     lda #BM_FILES_BANK
     tam #$40
-    lda BM_FILES_DATA
-    cmp #$5A
-    bne @absent
+    bit BM_FILES_DATA
+    bmi @absent
     jsr BM_FILES_ENTRY
 @restore:
     pha

@@ -59,9 +59,8 @@ api_slot_02:
     sei
     lda #CD_BASE_BANK
     tam #$40
-    lda CD_BASE_DATA
-    cmp #CD_BASE_MAGIC
-    bne @absent
+    bit CD_BASE_DATA
+    bmi @absent
     jsr CD_BASE_ENTRY
 @restore:
     pha
