@@ -105,6 +105,17 @@ def build_payload(with_sed: bool) -> bytes:
     return bytes(code), halt_pos
 
 
+_PROBE_CACHE = {}
+
+
+def _get_probe(out):
+    key = str(out)
+    if key not in _PROBE_CACHE:
+        _PROBE_CACHE[key] = t.compile_probe(
+            out, "geargrafx_cdread_probe.cpp", "geargrafx-stage6-bram-probe")
+    return _PROBE_CACHE[key]
+
+
 def _run_case(test, with_sed: bool, expect_d_bit: int):
     code, halt_off = build_payload(with_sed)
     halt = 0x3000 + halt_off
@@ -113,7 +124,7 @@ def _run_case(test, with_sed: bool, expect_d_bit: int):
     symbols = t.parse_needed_labels(dev / "dev.lbl", T.NEEDED + ("api_unimplemented",))
     out = ROOT / "build" / "debug" / "stage6-bram-window"
     out.mkdir(parents=True, exist_ok=True)
-    probe = t.compile_probe(out, "geargrafx_cdread_probe.cpp", "geargrafx-stage6-bram-probe")
+    probe = _get_probe(out)
     with tempfile.TemporaryDirectory(prefix="pce-bramwin-") as tmp:
         folder = Path(tmp)
         labels = out / ("labels-sed.txt" if with_sed else "labels.txt")
@@ -164,9 +175,6 @@ def build_payload_cdstate(buf_addr: int) -> bytes:
     emit(0xA9, 0x00)
     for a in (0x2F80, 0x2F81, 0x2F83, 0x2F84, 0x2F85, *range(0x2F90, 0x2FA0)):
         emit(0x8D, a & 0xFF, a >> 8)
-    # stamp CD state pattern $5A..$69 at $2400-$240F
-    for i in range(16):
-        emit(0xA9, 0x5A + i, 0x8D, (0x2400 + i) & 0xFF, (0x2400 + i) >> 8)
     # stage BRAM_OK directory via MPR4=$F7
     emit(0x08)
     emit(0x43, 0x10, 0x48)
@@ -174,6 +182,9 @@ def build_payload_cdstate(buf_addr: int) -> bytes:
     _emit_writes(code, 0x8000, RIGHT)
     emit(0x68, 0x53, 0x10)
     emit(0x28)
+    # stamp CD state pattern $5A..$69 at $2400-$240F
+    for i in range(16):
+        emit(0xA9, 0x5A + i, 0x8D, (0x2400 + i) & 0xFF, (0x2400 + i) >> 8)
     emit(0xA9, buf_addr & 0xFF, 0x8D, 0xFA, 0x20)
     emit(0xA9, buf_addr >> 8, 0x8D, 0xFB, 0x20)
     emit(0x20, 0x57, 0xE0)    # jsr $E057
@@ -204,7 +215,7 @@ def _run_cdstate_case(test, buf_addr: int):
     symbols = t.parse_needed_labels(dev / "dev.lbl", T.NEEDED + ("api_unimplemented",))
     out = ROOT / "build" / "debug" / "stage6-bram-window"
     out.mkdir(parents=True, exist_ok=True)
-    probe = t.compile_probe(out, "geargrafx_cdread_probe.cpp", "geargrafx-stage6-bram-probe")
+    probe = _get_probe(out)
     with tempfile.TemporaryDirectory(prefix="pce-bramcd-") as tmp:
         folder = Path(tmp)
         labels = out / f"labels-cd{buf_addr:04x}.txt"
@@ -216,6 +227,9 @@ def _run_cdstate_case(test, buf_addr: int):
         records = t.execute(probe, variant, disc, labels, t.STEP_BUDGET)
     test.assertEqual([r["cycle"] for r in records["RUN"]], ["cold", "warm"])
     for run in records["RUN"]:
+        print("CDSTATE-DIAG", run.get("cycle"), run.get("reason"),
+              hex(run.get("pc", 0)), "halt_confirmed=", run.get("halt_confirmed"),
+              "sentinels=", bytes.fromhex(run["buffer_hex"])[0x2F80 - t.BUFFER_BASE:0x2F80 - t.BUFFER_BASE + 6].hex(), flush=True)
         t.check_halt_confirmation(run)
         test.assertEqual(run["reason"], "ipl_payload_halt", run)
         buf = bytes.fromhex(run["buffer_hex"])
