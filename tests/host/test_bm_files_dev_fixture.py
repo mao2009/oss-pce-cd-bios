@@ -138,6 +138,13 @@ class TestEnumerateDevBram(unittest.TestCase):
             err, _ = fx.enumerate_dev_bram(img, good)
             self.assertEqual(err, fx.ERR_NONE, hex(good))
 
+    def test_zero_entry_at_cd_state_refused(self):
+        # R66 review: asm refuses any start in $2400-$240F even when empty
+        err, _ = fx.enumerate_dev_bram(fx.build_dev_bram_image(), 0x2400)
+        self.assertEqual(err, fx.ERR_BAD_BUF)
+        err, _ = fx.enumerate_dev_bram(fx.build_dev_bram_image(), 0x23F0)
+        self.assertEqual(err, fx.ERR_NONE)
+
     def test_wrong_image_size(self):
         err, _ = fx.enumerate_dev_bram(b"\x00" * 1024, 0x3400)
         self.assertEqual(err, fx.ERR_CORRUPT)

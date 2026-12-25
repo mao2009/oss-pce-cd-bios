@@ -108,8 +108,9 @@ def enumerate_dev_bram(image: bytes, buf_addr: int):
     needed = len(entries) * ENTRY_BYTES
     if buf_addr + needed > 0x3F60:
         return ERR_BAD_BUF, []
-    # CR65-01: refuse overlap with CD state $2400-$240F
-    if buf_addr < 0x2410 and buf_addr + needed > 0x2400:
+    # CR65-01: refuse overlap with CD state $2400-$240F. The asm refuses
+    # ANY start inside the reserved range, even with zero entries (R66 review).
+    if buf_addr < 0x2410 and (buf_addr >= 0x2400 or buf_addr + needed > 0x2400):
         return ERR_BAD_BUF, []
     return ERR_NONE, entries
 
