@@ -97,5 +97,51 @@ class TestMissingRomPath(unittest.TestCase):
             self.assertEqual(v3["reason"], "INPUT_UNAVAILABLE")
 
 
+class TestReviewFixesRound62(unittest.TestCase):
+    def test_unknown_source_coerces_fail_to_blocked(self):
+        # F-004: all-zero source_revision may only accompany BLOCKED
+        self.assertEqual(adapter.coerce_blocked("FAIL", "MISMATCH", True),
+                         ("BLOCKED", "MISMATCH"))
+        self.assertEqual(adapter.coerce_blocked("FAIL", "MISMATCH", False),
+                         ("FAIL", "MISMATCH"))
+        self.assertEqual(adapter.coerce_blocked("PASS", None, True), ("PASS", None))
+
+    def test_explicit_missing_bdk_fails_closed(self):
+        # F-005
+        self.assertTrue(adapter.bdk_explicit_missing("/nope/biosdevkit", False))
+        self.assertFalse(adapter.bdk_explicit_missing(None, False))
+        self.assertFalse(adapter.bdk_explicit_missing("/x/biosdevkit", True))
+
+    def test_return_with_unexpected_sentinels_still_recorded(self):
+        # F-007: RETURN outcome event must not be silently dropped
+        import copy
+        ev = copy.deepcopy(SYNTHETIC_EVIDENCE)
+        ev["cases"]["ex_getver"]["sentinels"] = [1, 2]
+        events = adapter.build_trace_events(ev, "a" * 64, "b" * 40, "r")
+        returns = [e for e in events if e["event"] == "bios_return"]
+        self.assertEqual(len(returns), 1)
+        self.assertEqual(returns[0]["details"]["sentinels"], "0102")
+
+    def test_unknown_expected_raises(self):
+        # F-007: unknown expected values must fail, not vanish from the trace
+        import copy
+        ev = copy.deepcopy(SYNTHETIC_EVIDENCE)
+        ev["cases"]["cd_base"]["expected"] = "MAYBE"
+        with self.assertRaises(ValueError):
+            adapter.build_trace_events(ev, "a" * 64, "b" * 40, "r")
+
+    def test_explicit_missing_bdk_main_blocked_before_harness(self):
+        # F-005 end-to-end: explicit missing binary -> exit 2 BLOCKED, no harness run
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "out"
+            rc = adapter.main(["--biosdevkit", "/definitely/missing-bdk-r62",
+                               "--out-dir", str(out),
+                               "--source-revision", "c" * 40])
+            self.assertEqual(rc, 2)
+            v3 = json.loads((out / "test-evidence-v3.json").read_text())
+            self.assertEqual(v3["result"], "BLOCKED")
+            self.assertEqual(v3["reason"], "INPUT_UNAVAILABLE")
+
+
 if __name__ == "__main__":
     unittest.main()

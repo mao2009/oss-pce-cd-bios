@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -96,16 +97,19 @@ def build_trace_events(evidence, rom_sha256, source_revision, run_id):
 
         add("bios_call", address=entry, details={"slot": slot, "name": name})
 
-        if expected == "RETURN" and sentinels == [171, 205]:
+        sent_hex = "".join("{:02X}".format(v) for v in sentinels) if isinstance(sentinels, list) else str(sentinels)
+        if expected == "RETURN":
             add("bios_return", registers={
                 "pc": "${:04X}".format(pc) if isinstance(pc, int) else str(pc),
                 "x": "${:02X}".format(x) if isinstance(x, int) else str(x),
-            }, details={"slot": slot, "name": name, "sentinels": "ABCD"})
+            }, details={"slot": slot, "name": name, "sentinels": sent_hex})
         elif expected == "TRAP":
             add("device_event", registers={
                 "pc": "${:04X}".format(pc) if isinstance(pc, int) else str(pc),
                 "x": "${:02X}".format(x) if isinstance(x, int) else str(x),
-            }, details={"name": "api_unimplemented_halt", "slot": slot, "sentinels": "0000"})
+            }, details={"name": "api_unimplemented_halt", "slot": slot, "sentinels": sent_hex})
+        else:
+            raise ValueError("unknown case expected value: {!r}".format(expected))
 
     add("device_event", details={"name": "session_end"})
     return events
@@ -125,6 +129,18 @@ def manifest_lines(entries):
 
 def classify_outcome(result, reason=None):
     return {"result": result, "reason": reason}
+
+
+def coerce_blocked(result, reason, source_blocked):
+    """All-zero unknown source_revision may only accompany BLOCKED (F-004)."""
+    if source_blocked and result == "FAIL":
+        return "BLOCKED", (reason or "INPUT_UNAVAILABLE")
+    return result, reason
+
+
+def bdk_explicit_missing(bdk_arg, bdk_selected):
+    """An explicitly selected BDK binary that is missing must fail closed (F-005)."""
+    return bdk_arg is not None and not bdk_selected
 
 
 classify_outcomes = classify_outcome
@@ -233,20 +249,42 @@ def main(argv=None):
     # source revision
     source_blocked = False
     if args.source_revision is not None:
-        source_revision = args.source_revision
+        if re.fullmatch(r"[0-9a-f]{40}", args.source_revision):
+            source_revision = args.source_revision
+        else:
+            source_revision = "0" * 40
+            source_blocked = True
     else:
         source_revision = git_head(ROOT)
         if source_revision == "0" * 40:
             source_blocked = True
+
+    def _v3(result, reason=None, **kw):
+        result, reason = coerce_blocked(result, reason, source_blocked)
+        return build_test_evidence_v3(result, reason, **kw)
 
     # bdk binary selection
     bdk_arg = args.biosdevkit if args.biosdevkit is not None else os.environ.get("BIOSDEVKIT")
     bdk_path = Path(bdk_arg) if bdk_arg else None
     bdk_selected = bdk_path is not None and bdk_path.is_file()
 
+    # explicit-but-missing BDK selection fails closed (F-005), never silently NOT_RUN
+    if bdk_explicit_missing(bdk_arg, bdk_selected):
+        v3 = _v3(
+            "BLOCKED", "INPUT_UNAVAILABLE",
+            rom_sha256="INPUT_UNAVAILABLE", source_revision=source_revision,
+            run_id=run_id, biosdevkit_validation="NOT_RUN",
+            biosdevkit_binary_sha256="NOT_RUN", geargrafx_revision="",
+        )
+        _write_json(out_dir / "test-evidence-v3.json", v3)
+        summary = dict(v3)
+        summary["exit_code"] = 2
+        _write_json(out_dir / "evidence.json", summary)
+        return 2
+
     # missing ROM
     if not rom.is_file():
-        v3 = build_test_evidence_v3(
+        v3 = _v3(
             "BLOCKED", "INPUT_UNAVAILABLE",
             rom_sha256="INPUT_UNAVAILABLE", source_revision=source_revision,
             run_id=run_id, biosdevkit_validation="NOT_RUN" if not bdk_selected else "NOT_RUN",
@@ -263,7 +301,7 @@ def main(argv=None):
 
     # required bdk missing -> blocked before harness
     if args.required_biosdevkit and not bdk_selected:
-        v3 = build_test_evidence_v3(
+        v3 = _v3(
             "BLOCKED", "DISABLED",
             rom_sha256=rom_sha, source_revision=source_revision,
             run_id=run_id, biosdevkit_validation="NOT_RUN",
@@ -279,16 +317,33 @@ def main(argv=None):
     # We'll continue but final result blocked. Track.
     force_blocked_source = source_blocked
 
-    # binary validation
+    # custom --rom: the harness always loads the mode ROM (F-006); a
+    # different explicit ROM cannot be bound end-to-end, so fail closed
+    # instead of reporting a misleading MISMATCH against the default ROM.
+    default_rom = ROOT / "build" / mode / "bios-dev" / "dev-only-not-compatible-syscard3.pce"
+    if args.rom is not None and rom.resolve() != default_rom.resolve():
+        v3 = _v3(
+            "BLOCKED", "INPUT_UNAVAILABLE",
+            rom_sha256=rom_sha, source_revision=source_revision,
+            run_id=run_id, biosdevkit_validation="NOT_RUN",
+            biosdevkit_binary_sha256="NOT_RUN", geargrafx_revision="",
+        )
+        _write_json(out_dir / "test-evidence-v3.json", v3)
+        summary = dict(v3)
+        summary["exit_code"] = 2
+        _write_json(out_dir / "evidence.json", summary)
+        return 2
+
+    # binary validation; PASS is only recorded after validate-trace succeeds (F-002)
     bdk_sha = "NOT_RUN"
-    bdk_validation = "NOT_RUN" if not bdk_selected else "PASS"
+    bdk_validation = "NOT_RUN"
     if bdk_selected:
         try:
             ver = subprocess.run([str(bdk_path), "--version"], capture_output=True, text=True, timeout=30)
             outv = (ver.stdout or "") + (ver.stderr or "")
             if ver.returncode != 0 or not outv.strip().startswith(BDK_VERSION_PREFIX):
                 # FAIL
-                v3 = build_test_evidence_v3(
+                v3 = _v3(
                     "FAIL", "INVALID_INPUT",
                     rom_sha256=rom_sha, source_revision=source_revision,
                     run_id=run_id, biosdevkit_validation="FAIL",
@@ -301,7 +356,7 @@ def main(argv=None):
                 return 4
             bdk_sha = sha256_file(bdk_path)
         except Exception:
-            v3 = build_test_evidence_v3(
+            v3 = _v3(
                 "FAIL", "INVALID_INPUT",
                 rom_sha256=rom_sha, source_revision=source_revision,
                 run_id=run_id, biosdevkit_validation="FAIL",
@@ -326,7 +381,7 @@ def main(argv=None):
             "details": {"name": "session_start", "rom_sha256": rom_sha, "source_revision": source_revision, "geargrafx_revision": None},
         }]
         (out_dir / "trace.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events), encoding="utf-8")
-        v3 = build_test_evidence_v3(
+        v3 = _v3(
             "BLOCKED", "TIMEOUT",
             rom_sha256=rom_sha, source_revision=source_revision,
             run_id=run_id, biosdevkit_validation=bdk_validation,
@@ -339,7 +394,7 @@ def main(argv=None):
         return 3
 
     if proc.returncode != 0:
-        v3 = build_test_evidence_v3(
+        v3 = _v3(
             "FAIL", "INVALID_INPUT",
             rom_sha256=rom_sha, source_revision=source_revision,
             run_id=run_id, biosdevkit_validation=bdk_validation,
@@ -353,7 +408,7 @@ def main(argv=None):
 
     # parse stage6 evidence
     if not stage6_evidence_path.is_file():
-        v3 = build_test_evidence_v3(
+        v3 = _v3(
             "FAIL", "INVALID_INPUT",
             rom_sha256=rom_sha, source_revision=source_revision,
             run_id=run_id, biosdevkit_validation=bdk_validation,
@@ -370,7 +425,7 @@ def main(argv=None):
 
     # rom match
     if not check_rom_match(stage6, rom_sha):
-        v3 = build_test_evidence_v3(
+        v3 = _v3(
             "FAIL", "MISMATCH",
             rom_sha256=rom_sha, source_revision=source_revision,
             run_id=run_id, biosdevkit_validation=bdk_validation,
@@ -384,7 +439,7 @@ def main(argv=None):
         return 1
 
     if stage6.get("status") != "PASS":
-        v3 = build_test_evidence_v3(
+        v3 = _v3(
             "FAIL", "INVALID_INPUT",
             rom_sha256=rom_sha, source_revision=source_revision,
             run_id=run_id, biosdevkit_validation=bdk_validation,
@@ -398,15 +453,35 @@ def main(argv=None):
         return 1
 
     # build trace
-    events = build_trace_events(stage6, rom_sha, source_revision, run_id)
+    try:
+        events = build_trace_events(stage6, rom_sha, source_revision, run_id)
+    except ValueError:
+        v3 = _v3(
+            "FAIL", "INVALID_INPUT",
+            rom_sha256=rom_sha, source_revision=source_revision,
+            run_id=run_id, biosdevkit_validation="NOT_RUN",
+            biosdevkit_binary_sha256=bdk_sha, geargrafx_revision=geargrafx_revision,
+            cases=stage6.get("cases"),
+        )
+        _write_json(out_dir / "test-evidence-v3.json", v3)
+        summary = dict(v3)
+        summary["exit_code"] = 1
+        _write_json(out_dir / "evidence.json", summary)
+        return 1
     trace_path = out_dir / "trace.jsonl"
     trace_path.write_text("".join(json.dumps(e) + "\n" for e in events), encoding="utf-8")
 
-    # bdk validate-trace
+    # bdk validate-trace (F-003: timeout/OSError must not crash past a PASS)
     if bdk_selected:
-        res = subprocess.run([str(bdk_path), "validate-trace", str(trace_path)], capture_output=True, text=True, timeout=60)
-        if res.returncode != 0:
-            v3 = build_test_evidence_v3(
+        try:
+            res = subprocess.run([str(bdk_path), "validate-trace", str(trace_path)], capture_output=True, text=True, timeout=60)
+            validate_ok = res.returncode == 0
+        except (subprocess.TimeoutExpired, OSError):
+            validate_ok = False
+        if validate_ok:
+            bdk_validation = "PASS"
+        if not validate_ok:
+            v3 = _v3(
                 "FAIL", "INVALID_INPUT",
                 rom_sha256=rom_sha, source_revision=source_revision,
                 run_id=run_id, biosdevkit_validation="FAIL",
@@ -422,7 +497,7 @@ def main(argv=None):
     # build v3
     result = "BLOCKED" if force_blocked_source else "PASS"
     reason = "INPUT_UNAVAILABLE" if force_blocked_source else None
-    v3 = build_test_evidence_v3(
+    v3 = _v3(
         result, reason,
         rom_sha256=rom_sha, source_revision=source_revision,
         run_id=run_id, biosdevkit_validation=bdk_validation,
@@ -440,12 +515,16 @@ def main(argv=None):
     manifest_path.write_text("\n".join(mlines) + "\n", encoding="utf-8")
 
     if bdk_selected:
-        res = subprocess.run(
-            [str(bdk_path), "verify-manifest", str(manifest_path), "--root", str(out_dir)],
-            capture_output=True, text=True, timeout=60,
-        )
-        if res.returncode != 0:
-            v3_fail = build_test_evidence_v3(
+        try:
+            res = subprocess.run(
+                [str(bdk_path), "verify-manifest", str(manifest_path), "--root", str(out_dir)],
+                capture_output=True, text=True, timeout=60,
+            )
+            verify_ok = res.returncode == 0
+        except (subprocess.TimeoutExpired, OSError):
+            verify_ok = False
+        if not verify_ok:
+            v3_fail = _v3(
                 "FAIL", "INVALID_INPUT",
                 rom_sha256=rom_sha, source_revision=source_revision,
                 run_id=run_id, biosdevkit_validation="FAIL",
@@ -453,6 +532,13 @@ def main(argv=None):
                 cases=stage6.get("cases"),
             )
             _write_json(v3_path, v3_fail)
+            # F-001: regenerate the manifest over the final on-disk artifacts
+            # so MANIFEST.sha256 never points at the superseded PASS v3.
+            mlines = manifest_lines([
+                (sha256_file(trace_path), "trace.jsonl"),
+                (sha256_file(v3_path), "test-evidence-v3.json"),
+            ])
+            manifest_path.write_text("\n".join(mlines) + "\n", encoding="utf-8")
             summary = dict(v3_fail)
             summary["exit_code"] = 4
             _write_json(out_dir / "evidence.json", summary)
