@@ -133,6 +133,15 @@ def _get_probe(out):
 
 
 def _run_case(test, with_sed: bool, expect_d_bit: int, buf_addr: int = 0x3400, cdstate: bool = False):
+    try:
+        return _run_case_inner(test, with_sed, expect_d_bit, buf_addr, cdstate)
+    except Exception:
+        import sys as _s, traceback as _tb
+        _tb.print_exc(file=_s.stderr)
+        raise
+
+
+def _run_case_inner(test, with_sed: bool, expect_d_bit: int, buf_addr: int = 0x3400, cdstate: bool = False):
     import sys as _sys
     print("CASE-START", hex(buf_addr), cdstate, flush=True)
     code, halt_off = build_payload(with_sed, buf_addr=buf_addr, cdstate=cdstate)
