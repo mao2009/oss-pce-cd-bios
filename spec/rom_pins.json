@@ -13,13 +13,13 @@
         "variant": "main",
         "defines": []
       },
-      "sha256": "ca66e0acae62f62bf462740641f2a3b8f2f21573defab7b41fafa94055c2951a",
+      "sha256": "2487d4eccb351b16df11df3504fe8210916eb03217b56f9d6243d21a704fca7c",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "python3 tools/build_rom.py --mode debug; build_ipl_loader_bios(original, out, sel=0x0109, mode='debug', variant='main', defines=())",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "ca66e0acae62f62bf462740641f2a3b8f2f21573defab7b41fafa94055c2951a",
-        "previous_sha256": "fac6754f2f97206fdb289ac97371f28c6d1bb3d2319c0ec2981aaad5635267ed"
+        "measured_sha256": "2487d4eccb351b16df11df3504fe8210916eb03217b56f9d6243d21a704fca7c",
+        "previous_sha256": "ca66e0acae62f62bf462740641f2a3b8f2f21573defab7b41fafa94055c2951a"
       },
       "approval": {
         "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
@@ -50,13 +50,13 @@
           "$2B": "stub"
         }
       },
-      "sha256": "3298def6a63dfd4b62a73ccee0ae5cc72f879c9e634ad68692e515a2f76e8a14",
+      "sha256": "e76e784307e804e62e74dbe2e8a1f055550abfc434a9fbe1faa4dea5d99da983",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "3298def6a63dfd4b62a73ccee0ae5cc72f879c9e634ad68692e515a2f76e8a14",
-        "previous_sha256": "bb66942e1b4a7f562f5cbd1ed45dd26e19729e879f66b6476f4f107c0255e5b7"
+        "measured_sha256": "e76e784307e804e62e74dbe2e8a1f055550abfc434a9fbe1faa4dea5d99da983",
+        "previous_sha256": "3298def6a63dfd4b62a73ccee0ae5cc72f879c9e634ad68692e515a2f76e8a14"
       },
       "approval": {
         "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
@@ -87,13 +87,13 @@
           "$2B": "stub"
         }
       },
-      "sha256": "341d98ca81539a3ce5bae06ca13428ec7c1b0187a18056254098beadd26a14d4",
+      "sha256": "63d5b7157dd285c2158f7151de22364862d8eda956de0d2ca2201329f7066a9a",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "341d98ca81539a3ce5bae06ca13428ec7c1b0187a18056254098beadd26a14d4",
-        "previous_sha256": "a049bfbef1178141847ec7981311d9cdfb91e5b6ac85fb3315f3d3cb0b5536a1"
+        "measured_sha256": "63d5b7157dd285c2158f7151de22364862d8eda956de0d2ca2201329f7066a9a",
+        "previous_sha256": "341d98ca81539a3ce5bae06ca13428ec7c1b0187a18056254098beadd26a14d4"
       },
       "approval": {
         "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
@@ -124,13 +124,13 @@
           "$2B": "stub"
         }
       },
-      "sha256": "59963eb26dfd4eb0e2813b2d9adda696d7e2c51738ff2874d7dfeb27c4e9c338",
+      "sha256": "f0ced318e968c666f5549189ebdbca4410eb35a399bed864cfb1ae8fdc8e7d56",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "59963eb26dfd4eb0e2813b2d9adda696d7e2c51738ff2874d7dfeb27c4e9c338",
-        "previous_sha256": "cf4eb139507601ed5e2fe3fe9af1668856062cef7468181f7176092c8ebadee6"
+        "measured_sha256": "f0ced318e968c666f5549189ebdbca4410eb35a399bed864cfb1ae8fdc8e7d56",
+        "previous_sha256": "59963eb26dfd4eb0e2813b2d9adda696d7e2c51738ff2874d7dfeb27c4e9c338"
       },
       "approval": {
         "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
@@ -161,13 +161,13 @@
           "$2B": "stub"
         }
       },
-      "sha256": "6fb1b921850f71075b2bbd32bdc95a57ddc72484f8da75196d90a26a24e4aa59",
+      "sha256": "aec943ad2bc6ac576a7932c21bd5e777fc6959b607ac75abd85ef2d99cdcbc92",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "6fb1b921850f71075b2bbd32bdc95a57ddc72484f8da75196d90a26a24e4aa59",
-        "previous_sha256": "0ecfd4855cd79d62146f0e0e687af1b083bf9dd558f2dfad77de62e8d94f4b2f"
+        "measured_sha256": "aec943ad2bc6ac576a7932c21bd5e777fc6959b607ac75abd85ef2d99cdcbc92",
+        "previous_sha256": "6fb1b921850f71075b2bbd32bdc95a57ddc72484f8da75196d90a26a24e4aa59"
       },
       "approval": {
         "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
@@ -198,13 +198,13 @@
           "$2B": "stub"
         }
       },
-      "sha256": "8c1a7b41531b73078df084f19858a33ad3fe4ed232db8076da6c3e55b1735a64",
+      "sha256": "83aef776213564295f54f698e07982603989268c2c91117faeef745decb910e8",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "8c1a7b41531b73078df084f19858a33ad3fe4ed232db8076da6c3e55b1735a64",
-        "previous_sha256": "4d8f17fb2e500fdd98d9461330dddb0daa215e7f8df4c1f2e1e3c738863662f8"
+        "measured_sha256": "83aef776213564295f54f698e07982603989268c2c91117faeef745decb910e8",
+        "previous_sha256": "8c1a7b41531b73078df084f19858a33ad3fe4ed232db8076da6c3e55b1735a64"
       },
       "approval": {
         "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
@@ -235,13 +235,13 @@
           "$2B": "stub"
         }
       },
-      "sha256": "229408a260625f49789902b59b22651b69ea2bfad45b48552548e1ec69919044",
+      "sha256": "39e5839807a214aa5a6dbb963064acaec40ea4553e9449d912539deafc7233ae",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "229408a260625f49789902b59b22651b69ea2bfad45b48552548e1ec69919044",
-        "previous_sha256": "d145f4fe7ed984c4769028cd2d05346d3baa11cf99c3bddf7e2b9fcbd796975c"
+        "measured_sha256": "39e5839807a214aa5a6dbb963064acaec40ea4553e9449d912539deafc7233ae",
+        "previous_sha256": "229408a260625f49789902b59b22651b69ea2bfad45b48552548e1ec69919044"
       },
       "approval": {
         "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
@@ -272,13 +272,13 @@
           "$2B": "stub"
         }
       },
-      "sha256": "f4591a12b7bdd490a425575b7fd4120eece666053c96a86b78d32d9387bd905c",
+      "sha256": "475d34bffb2a2453b75196c3c23541e1dd144e36a0540ea6da32422a6653e044",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "f4591a12b7bdd490a425575b7fd4120eece666053c96a86b78d32d9387bd905c",
-        "previous_sha256": "7b5d8850ecb227472fe36bbd4943aa655cf99245798a81fc339251de0393a276"
+        "measured_sha256": "475d34bffb2a2453b75196c3c23541e1dd144e36a0540ea6da32422a6653e044",
+        "previous_sha256": "f4591a12b7bdd490a425575b7fd4120eece666053c96a86b78d32d9387bd905c"
       },
       "approval": {
         "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
@@ -309,13 +309,13 @@
           "$2B": "stub"
         }
       },
-      "sha256": "81a5c80fe1d890c4569535e6f8eb92352117f990764719b175dc54e3c5e63f0b",
+      "sha256": "7b230ad2a49e280e598660558be052fa9168b0beec36e3610dd96b990780576f",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "81a5c80fe1d890c4569535e6f8eb92352117f990764719b175dc54e3c5e63f0b",
-        "previous_sha256": "3d65594c66634377e734d5cd267d15978d81b7e782df1f0dc4c38b67212179b2"
+        "measured_sha256": "7b230ad2a49e280e598660558be052fa9168b0beec36e3610dd96b990780576f",
+        "previous_sha256": "81a5c80fe1d890c4569535e6f8eb92352117f990764719b175dc54e3c5e63f0b"
       },
       "approval": {
         "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
@@ -346,13 +346,13 @@
           "$2B": "stub"
         }
       },
-      "sha256": "bb53af15d64e6fa8803ba3836c239a5ba3fee98022491e320adb8a8dd49b54ed",
+      "sha256": "133bab1e76f276f2fac7cb66ff5841ed695a2d01f66af5d5cb9dc07781eb185c",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "bb53af15d64e6fa8803ba3836c239a5ba3fee98022491e320adb8a8dd49b54ed",
-        "previous_sha256": "cc146b6ea2fe58a62fb3ebf83819f63af7c637974736d3630c402583836bc0ea"
+        "measured_sha256": "133bab1e76f276f2fac7cb66ff5841ed695a2d01f66af5d5cb9dc07781eb185c",
+        "previous_sha256": "bb53af15d64e6fa8803ba3836c239a5ba3fee98022491e320adb8a8dd49b54ed"
       },
       "approval": {
         "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
@@ -383,13 +383,13 @@
           "$2B": "stub"
         }
       },
-      "sha256": "0ce57cf8e76cee0905ca7f1014f2a89e80f08978a55e101589784d02950b1b63",
+      "sha256": "eb19ac752467d7d7c2e18c21e3eff7d483e6b574386baafcc87640115ac68d21",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "0ce57cf8e76cee0905ca7f1014f2a89e80f08978a55e101589784d02950b1b63",
-        "previous_sha256": "99e84394dda07e33891ce77c47dd06204801f85f03d29cf12c7e3d7aa2ad3c15"
+        "measured_sha256": "eb19ac752467d7d7c2e18c21e3eff7d483e6b574386baafcc87640115ac68d21",
+        "previous_sha256": "0ce57cf8e76cee0905ca7f1014f2a89e80f08978a55e101589784d02950b1b63"
       },
       "approval": {
         "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
@@ -420,13 +420,13 @@
           "$2B": "stub"
         }
       },
-      "sha256": "01ed265ab94ea2440d66e77c1d5e01ebbaaa076e1b381569cb182a2bae100905",
+      "sha256": "a47056e20836ecf0bf47c84f575d5dff5a42890162e001c97d86e66fd38b4aea",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "01ed265ab94ea2440d66e77c1d5e01ebbaaa076e1b381569cb182a2bae100905",
-        "previous_sha256": "ececdc3100f2c390f44dbe5d62785828f734bac5fb8f3baa983b064c7fd17d1a"
+        "measured_sha256": "a47056e20836ecf0bf47c84f575d5dff5a42890162e001c97d86e66fd38b4aea",
+        "previous_sha256": "01ed265ab94ea2440d66e77c1d5e01ebbaaa076e1b381569cb182a2bae100905"
       },
       "approval": {
         "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
@@ -457,13 +457,13 @@
           "$2B": "stub"
         }
       },
-      "sha256": "c17f887bacd6ded96722faabf71c0660fb2a9f1b42b477f23f09bcce2766d6ed",
+      "sha256": "84050618450f1e1e28f27e91ba822d77fae091e0861291dbdcb7def18ae0d79d",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "c17f887bacd6ded96722faabf71c0660fb2a9f1b42b477f23f09bcce2766d6ed",
-        "previous_sha256": "e5764f19606299d1b836e62973c68ae012debc9be23acc493066f679b492f2d4"
+        "measured_sha256": "84050618450f1e1e28f27e91ba822d77fae091e0861291dbdcb7def18ae0d79d",
+        "previous_sha256": "c17f887bacd6ded96722faabf71c0660fb2a9f1b42b477f23f09bcce2766d6ed"
       },
       "approval": {
         "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
@@ -494,13 +494,13 @@
           "$2B": "stub"
         }
       },
-      "sha256": "21d08cb0611d29d86520197c2009c18abd467a17ee9958e7d41d57a7b2467fed",
+      "sha256": "fcfbdfebac49c9e46e4cd6cc68777a33cd5c715a95e029322d21dfa14ed02b44",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "21d08cb0611d29d86520197c2009c18abd467a17ee9958e7d41d57a7b2467fed",
-        "previous_sha256": "b9a395df43d0a541abb16d823e69f3bd9ef3aa5b94ab113be55c670c3c4c69d7"
+        "measured_sha256": "fcfbdfebac49c9e46e4cd6cc68777a33cd5c715a95e029322d21dfa14ed02b44",
+        "previous_sha256": "21d08cb0611d29d86520197c2009c18abd467a17ee9958e7d41d57a7b2467fed"
       },
       "approval": {
         "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
@@ -531,13 +531,13 @@
           "$2B": "stub"
         }
       },
-      "sha256": "4a053c42bee4674bea00774966eb7f9d4cf8edc1b0e8be3de830d5ffd0c98845",
+      "sha256": "0e818bf751e54d81108cbbed9d7ab1b5be31c492ac120afb7bcee4cc7821281b",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "4a053c42bee4674bea00774966eb7f9d4cf8edc1b0e8be3de830d5ffd0c98845",
-        "previous_sha256": "c1c5d19be2b22507308021664d2a7efb1e0abc485b4ae77b09fa5848632cd2f6"
+        "measured_sha256": "0e818bf751e54d81108cbbed9d7ab1b5be31c492ac120afb7bcee4cc7821281b",
+        "previous_sha256": "4a053c42bee4674bea00774966eb7f9d4cf8edc1b0e8be3de830d5ffd0c98845"
       },
       "approval": {
         "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
@@ -568,13 +568,13 @@
           "$2B": "stub"
         }
       },
-      "sha256": "69a0df499bd1ce4c38f286d2200c9fec5a935c985c30ffdc5a5980559ccdfb8e",
+      "sha256": "4d6cb735eada64bdda37431b283e4605f24c0f542121cf78e96f367f431cbebb",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "69a0df499bd1ce4c38f286d2200c9fec5a935c985c30ffdc5a5980559ccdfb8e",
-        "previous_sha256": "73bbf838dc1d9f0a91ab85de490f635271c527c7dd97081cec562fe9904a9b3e"
+        "measured_sha256": "4d6cb735eada64bdda37431b283e4605f24c0f542121cf78e96f367f431cbebb",
+        "previous_sha256": "69a0df499bd1ce4c38f286d2200c9fec5a935c985c30ffdc5a5980559ccdfb8e"
       },
       "approval": {
         "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
@@ -605,13 +605,13 @@
           "$2B": "stub"
         }
       },
-      "sha256": "dbf7911e5eb55b270f158e610ab734a6a5ff3f7761b3cf713ff54e6dfb921525",
+      "sha256": "1daec64cd73b9245010cb9886579041526f715fd588e09911150ca93884ca5f7",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "dbf7911e5eb55b270f158e610ab734a6a5ff3f7761b3cf713ff54e6dfb921525",
-        "previous_sha256": "87f56dca7c1e13ca71ea742f3b3b9d16d7f40b463bfb78258c17c89912930ab9"
+        "measured_sha256": "1daec64cd73b9245010cb9886579041526f715fd588e09911150ca93884ca5f7",
+        "previous_sha256": "dbf7911e5eb55b270f158e610ab734a6a5ff3f7761b3cf713ff54e6dfb921525"
       },
       "approval": {
         "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
@@ -642,13 +642,13 @@
           "$2B": "experimental"
         }
       },
-      "sha256": "f8ef0ea9c2879157c548c105b730f6b5e93607e6f674b12b816f14640006fc10",
+      "sha256": "c40c2259c6e132950bb257ba789d51f2fc7eaa3e926deac33efde48f302cea8b",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, private_input=False, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=experimental, cd_2C=experimental, cd_2B=experimental)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "f8ef0ea9c2879157c548c105b730f6b5e93607e6f674b12b816f14640006fc10",
-        "previous_sha256": "57e1898474e3bb974958bdfc4298b9bf5851cd2250dd2688f317773f93fad21c"
+        "measured_sha256": "c40c2259c6e132950bb257ba789d51f2fc7eaa3e926deac33efde48f302cea8b",
+        "previous_sha256": "f8ef0ea9c2879157c548c105b730f6b5e93607e6f674b12b816f14640006fc10"
       },
       "approval": {
         "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
