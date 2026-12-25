@@ -27,6 +27,19 @@ class TestBuildDevBramImage(unittest.TestCase):
         self.assertEqual(img[22:34], b"OPTION\x00\x00\x00\x00\x00\x00")
         self.assertEqual(img[36], 0)  # terminator after 2 entries
 
+    def test_corrupt_truncate_last_lengths(self):
+        for k in (1, 7, 13):
+            img = fx.build_dev_bram_image([(b"SAVE01", 5)], corrupt_truncate_last=k)
+            self.assertEqual(len(img), 2048)
+            # tail of the (only) entry from offset 8+k is zeroed
+            self.assertEqual(img[8 + k:8 + 14], b"\x00" * (14 - k))
+
+    def test_corrupt_truncate_last_invalid(self):
+        with self.assertRaises(ValueError):
+            fx.build_dev_bram_image([(b"A", 1)], corrupt_truncate_last=15)
+        with self.assertRaises(ValueError):
+            fx.build_dev_bram_image([], corrupt_truncate_last=3)
+
     def test_name_validation(self):
         with self.assertRaises(ValueError):
             fx.build_dev_bram_image([(b"TOOLONGNAME12", 1)])
@@ -115,6 +128,15 @@ class TestEnumerateDevBram(unittest.TestCase):
         img[off:off + 8] = b"LAST\x00\x00\x00\x00"
         err, _ = fx.enumerate_dev_bram(bytes(img), 0x3400)
         self.assertEqual(err, fx.ERR_CORRUPT)
+
+    def test_cd_state_overlap_refused(self):
+        img = fx.build_dev_bram_image([(b"A", 1), (b"B", 2)])
+        for bad in (0x2400, 0x23F8, 0x240F):
+            err, _ = fx.enumerate_dev_bram(img, bad)
+            self.assertEqual(err, fx.ERR_BAD_BUF, hex(bad))
+        for good in (0x2410, 0x23E4):
+            err, _ = fx.enumerate_dev_bram(img, good)
+            self.assertEqual(err, fx.ERR_NONE, hex(good))
 
     def test_wrong_image_size(self):
         err, _ = fx.enumerate_dev_bram(b"\x00" * 1024, 0x3400)

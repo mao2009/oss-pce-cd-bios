@@ -62,10 +62,13 @@ def build_dev_bram_image(entries=(), *, magic=DEV_MAGIC, terminate=True,
         for i in range(off, BRAM_BYTES):
             img[i] = 0xFF
     if corrupt_truncate_last:
+        if not entries:
+            raise ValueError("corrupt_truncate_last requires at least one entry")
         if not (0 < corrupt_truncate_last <= ENTRY_BYTES):
             raise ValueError("corrupt_truncate_last must be within one entry")
+        # Zero only the truncated tail (fixed-length replacement, CR65-03):
         start = off - ENTRY_BYTES + corrupt_truncate_last
-        img[start:off] = b"\x00" * corrupt_truncate_last
+        img[start:off] = b"\x00" * (off - start)
         assert len(img) == BRAM_BYTES
     return bytes(img)
 
@@ -104,6 +107,9 @@ def enumerate_dev_bram(image: bytes, buf_addr: int):
         off += ENTRY_BYTES
     needed = len(entries) * ENTRY_BYTES
     if buf_addr + needed > 0x3F60:
+        return ERR_BAD_BUF, []
+    # CR65-01: refuse overlap with CD state $2400-$240F
+    if buf_addr < 0x2410 and buf_addr + needed > 0x2400:
         return ERR_BAD_BUF, []
     return ERR_NONE, entries
 

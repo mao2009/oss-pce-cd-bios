@@ -684,6 +684,25 @@ bm_files_dev_entry:
 @cap_bad:
     jmp @err3
 @capacity_ok:
+    ; CR65-01: reject overlap with CD state $2400-$240F (end in ZP_TMP/HI)
+    lda AB_BUF_HI
+    cmp #$24
+    bcs @cd_hi24
+    lda ZP_TMP_HI
+    cmp #$24
+    bcc @cd_ok
+    bne @cd_bad
+    lda ZP_TMP
+    beq @cd_ok
+    bra @cd_bad
+@cd_hi24:
+    bne @cd_ok
+    lda AB_BUF_LO
+    cmp #$10
+    bcs @cd_ok
+@cd_bad:
+    jmp @err3
+@cd_ok:
     lda AB_BUF_LO
     sta ZP_DST_LO
     lda AB_BUF_HI
