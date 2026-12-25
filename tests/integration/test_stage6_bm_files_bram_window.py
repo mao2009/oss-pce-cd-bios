@@ -40,6 +40,7 @@ def build_payload(with_sed: bool) -> bytes:
     code = bytearray()
     def emit(*bs):
         code.extend(bs)
+    emit(0x78)                # sei (deterministic vs IRQ races, CR66 CI flake)
     emit(0xA9, 0x00)
     for a in (0x2F80, 0x2F81, 0x2F82, 0x2F83, 0x2F84, 0x2F85, 0x2F86):
         emit(0x8D, a & 0xFF, a >> 8)
@@ -159,6 +160,7 @@ def build_payload_cdstate(buf_addr: int) -> bytes:
     code = bytearray()
     def emit(*bs):
         code.extend(bs)
+    emit(0x78)                # sei (deterministic vs IRQ races, CR66 CI flake)
     emit(0xA9, 0x00)
     for a in (0x2F80, 0x2F81, 0x2F83, 0x2F84, 0x2F85, *range(0x2F90, 0x2FA0)):
         emit(0x8D, a & 0xFF, a >> 8)

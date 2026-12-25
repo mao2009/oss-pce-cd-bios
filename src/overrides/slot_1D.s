@@ -48,10 +48,10 @@ api_slot_1D:
     plx
     plp
     cmp #$01
-    bcs @done
+    bcs @errflag
     lda countsave
+@errflag:
     ora #$00
-@done:
     rts
 @absent:
     lda #ERR_BANK_ABSENT
