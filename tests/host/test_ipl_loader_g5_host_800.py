@@ -188,8 +188,8 @@ class BootPathDifferentialTest(unittest.TestCase):
 
     def test_normal_dev_has_overrides_including_21_23_2D_32(self):
         ov = overrides(ROOT)
-        # 35 DEV overrides (including $10 AD_RESET, $33 EX_DSPOFF, $47 MA_ATNI, $02 CD_BASE, $1D BM_FILES).
-        self.assertEqual(len(ov), 35)
+        # 36 DEV overrides (including $10 AD_RESET, $33 EX_DSPOFF, $47 MA_ATNI, $02 CD_BASE, $1D BM_FILES, $4A EX_MEMOPEN).
+        self.assertEqual(len(ov), 36)
         for slot in (0x21, 0x23, 0x2D, 0x32):
             self.assertIn(slot, ov, f"EX slot ${slot:02X} must be in normal DEV 23")
 
@@ -545,13 +545,16 @@ class BootPathDifferentialTest(unittest.TestCase):
         v = self._loader_shadow_store_violations(inside_c4)
         self.assertTrue(v, "guard must reject: reseed inside C4 active branch")
 
-    def test_4a_stays_stub_in_public_loader(self):
-        # $4A (KEY_BIOS/EX_MEMOPEN) has no override; its table entry must stay
-        # a fallback stub. Immediate-RTS is a separate SIMULATED control
-        # (tools/build_slot02_return_loader.py), never wired here.
+    def test_4a_is_linked_dev_body_in_public_loader(self):
+        # $4A (KEY_BIOS/EX_MEMOPEN) is a linked DEV override now (Round 70,
+        # docs/research/r70-4a-dev-contract.md): the PUBLIC loader keeps the
+        # same target as the normal DEV ROM, whose body is the 9-byte
+        # CLV/CLC/CLD/CLI/LDX #$83/LDA #$68/RTS sequence, not the stub.
         target = _read_table_target(self.public_rom, 0x4A)
+        self.assertEqual(target, _read_table_target(self.normal, 0x4A))
         off = target - 0xE000
-        self.assertEqual(self.public_rom[off:off + 2], bytes((0xA2, 0x4A)))
+        self.assertEqual(self.public_rom[off:off + 9],
+                         bytes((0xB8, 0x18, 0xD8, 0x58, 0xA2, 0x83, 0xA9, 0x68, 0x60)))
 
 
 @requires_cc65

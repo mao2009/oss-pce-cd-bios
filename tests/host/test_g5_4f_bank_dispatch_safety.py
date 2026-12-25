@@ -263,12 +263,13 @@ class G5BankDispatchSafetyTests(unittest.TestCase):
         # fail-closed already covers them). $41/$4F are map-derived only.
         # $01 CD_RESET and $10 AD_RESET are excludable without being
         # bank-dispatched (the G5 loader does not call them; excluding keeps
-        # the G5 images unchanged).
+        # the G5 images unchanged). $4A is likewise excludable-only since
+        # Round 70 (DEV OVERRIDES body; G5 keeps stub / experimental BOOT).
         # Pin the overlap exactly so no unexpected slot drifts into either set.
         self.assertEqual(derived & G5_EXCLUDABLE_API_SLOTS,
                          frozenset({0x3F, 0x42, 0x44, 0x45}))
         self.assertEqual(G5_EXCLUDABLE_API_SLOTS - derived,
-                         frozenset({0x01, 0x10, 0x33, 0x47}))
+                         frozenset({0x01, 0x10, 0x33, 0x47, 0x4A}))
 
     def test_other_stub_entries_reject_with_the_correct_slot(self):
         """Normal regression: the real reject path is an exact stub, not "no dispatcher".

@@ -57,6 +57,7 @@ INTEGRATION_SHARDS = {
         "test_cd_base_dev_contract_realcore",
         "test_stage6_bm_files_bram_window",
         "test_stage6_chain_02_1d_continuous",
+        "test_stage6_slot4a_dev",
         "test_cd_base_proto_v1",
         "test_cd_ram_load_link",
         "test_cd_read_link_v1",

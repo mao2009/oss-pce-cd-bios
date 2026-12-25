@@ -8,9 +8,10 @@ Each run replaces the reset code of the built DEV ROM with a guest program that:
 Expectation: this project's own contract (src/overrides/slot_22.s, a plain RTS),
 NOT the reference System Card EX_JOYREP. ABI stays UNVERIFIED.
 
-Mutant that must be rejected by the same checks: the layout NOP ($EA) replaced by
-a CLI ($58), so P is no longer preserved. (The NOP itself keeps the override
-2 bytes so later overrides keep their link parity for the MA_MUL16S gate.)
+Mutant that must be rejected by the same checks: slot $22's single RTS ($60)
+is replaced by JMP to an unused-ROM trampoline holding CLI; RTS, so the call
+returns normally but with I cleared -> only the P-preservation check rejects it
+(the trampoline and JMP exist in the mutant ROM copy only).
 Run: python3 tests/integration/geargrafx_dev_joyrep.py --rom build/<mode>/bios-dev/dev-only-not-compatible-syscard3.pce
 Needs the pinned cc65 and Geargrafx core (TOOLS_DIR). Missing tools exit 3 (BLOCKED).
 """
@@ -28,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_rom import verify_dev_rom  # noqa: E402
 import geargrafx_api as api  # noqa: E402
 import geargrafx_dev_bcd as dev  # noqa: E402
+from geargrafx_dev_mul16s import find_trampoline_address  # noqa: E402
 
 BLOCKED_EXIT = 3
 SLOT_EX_JOYREP = 0x22
@@ -146,25 +148,31 @@ def main():
         cue.write_text('FILE "original.bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n')
         for name, regs in cases:
             evidence["runs"].append(run(probe, data, folder, cue, reset, entry, f"joyrep-{name}", regs))
-        # Mutant inside the slot body: NOP;RTS ($EA $60) -> CLI;RTS ($58 $60) must fail
-        # the regs-123456 checks (P no longer preserved). The layout NOP keeps the
-        # override 2 bytes so later overrides keep their link parity.
-        code_at = body - 0xE000  # CPU $E000 is file offset 0 of bank 0 (as in the MA_SQRT harness)
-        at = data.find(bytes([0xEA, 0x60]), code_at, code_at + 0x10)
-        if at < 0:
-            raise ValueError("mutant nop_to_cli: NOP;RTS not found in slot $22 body")
+        # Mutant inside the slot body: the body is a single RTS ($60) since the
+        # Round 70 paired-NOP capacity recovery. Replace it with JMP to an
+        # unused-ROM trampoline (CLI; RTS) in the mutant ROM copy only, so the
+        # call returns normally and only P preservation (I cleared) can reject it.
+        code_at = body - 0xE000  # CPU $E000 is file offset 0 of bank 0
+        if data[code_at:code_at + 1] != b"\x60":
+            raise ValueError("mutant rts_to_cli_trampoline: single RTS not found at slot $22 body")
+        trampoline = find_trampoline_address(args.rom.parent, args.rom, payload_len=2)
+        payload = bytes([0x58, 0x60])  # CLI; RTS
         mutant = bytearray(data)
-        mutant[at] = 0x58
+        mutant[code_at:code_at + 3] = bytes([0x4C, trampoline & 0xFF, trampoline >> 8])
+        mutant[trampoline - 0xE000:trampoline - 0xE000 + len(payload)] = payload
         try:
-            run(probe, bytes(mutant), folder, cue, reset, entry, "mut-nop-to-cli", cases[0][1])
+            run(probe, bytes(mutant), folder, cue, reset, entry, "mut-rts-to-cli-trampoline", cases[0][1])
         except ValueError as error:
             if not any(key in str(error) for key in ("A/P/X/Y observed", "stack not balanced",
                                                     "RAM sentinel", "did not reach its halt loop",
                                                     "MPR changed")):
                 raise  # only a contract mismatch counts as a rejection (a crash is not a detection)
-            evidence["negative_cases"].append({"case": "nop_to_cli", "rejected_by": str(error)})
+            if "A/P/X/Y observed" not in str(error):
+                raise  # CLI; RTS returns normally; only P preservation may reject it
+            evidence["negative_cases"].append({"case": "rts_to_cli_trampoline",
+                                               "rejected_by": str(error)})
         else:
-            raise ValueError("mutant nop_to_cli passed all checks (not detected)")
+            raise ValueError("mutant rts_to_cli_trampoline passed all checks (not detected)")
     (args.rom.parent / "geargrafx-dev-joyrep-evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
     print(f"PASS real Geargrafx DEV ROM: EX_JOYREP slot $22: {len(cases)} runs preserve A/X/Y/P, "
           f"balance the stack (SP=$FF and $06), keep MPR1/MPR7 and the RAM sentinel; "

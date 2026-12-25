@@ -43,7 +43,9 @@ api_slot_3E:
     dex
     bne @step
     plx                      ; PLX sets N/Z from X, so the output load comes after it
-    nop                      ; layout parity: makes the OVERRIDES end odd so the even-rounded trampoline == body end (MUL16S window)
+    ; Round 70 capacity recovery (#1192): former layout-parity NOP removed
+    ; together with the slot_22 NOP (2 B total, end parity unchanged). NOP
+    ; touched no state/flags, so the output load contract is identical.
     lda $2500                ; A = output byte; N/Z from A
     rts
 @seed:

@@ -9,9 +9,10 @@ witnesses. Control: identical payload on the cd_4a="stub" image traps
 at $4A (x=$4A, second sentinel absent), giving the causal before/after pair.
 
 Labels (honest): G5 experimental hybrid image. $02 here is the G5 2-base
-body, $4A is EXPERIMENTAL preservation-only (genuine ABI UNKNOWN/BLOCKED).
-This is NOT normal-DEV Stage-6 proof: the normal DEV ROM still traps $4A
-until Owner decision O-01. NOT DEV_CALLABLE. release_eligible=false.
+body, $4A is EXPERIMENTAL preservation-only (genuine ABI UNKNOWN/BLOCKED);
+the G5 stub control still traps $4A. Normal-DEV $4A is covered separately
+by tests/integration/test_stage6_slot4a_dev.py (linked DEV override).
+NOT DEV_CALLABLE. release_eligible=false.
 Synthetic media only.
 """
 

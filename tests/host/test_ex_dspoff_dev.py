@@ -267,8 +267,8 @@ class SpecContractConsistencyTests(unittest.TestCase):
     def test_implementation_counts_match_spec(self):
         data = json.loads(SPEC.read_text(encoding="utf-8"))
         implemented = [s for s in data["slots"] if s.get("implementation")]
-        self.assertEqual(len(implemented), 35)
-        self.assertEqual(len(data["slots"]) - len(implemented), 46)
+        self.assertEqual(len(implemented), 36)
+        self.assertEqual(len(data["slots"]) - len(implemented), 45)
 
 
 if __name__ == "__main__":

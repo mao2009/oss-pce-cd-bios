@@ -184,7 +184,7 @@ class DevG5ProfileHostTests(unittest.TestCase):
         self.assertEqual(profile["normal_dev_rom_sha256"], hashlib.sha256(self.normal).hexdigest())
         # 26 pre-#1204 overrides + $33 EX_DSPOFF and $47 MA_ATNI (OVERRIDES_HI)
         # + $01 CD_RESET, $03 CD_READ, $02 CD_BASE and $1D BM_FILES (DEV-only bodies).
-        self.assertEqual(profile["normal_dev_overrides"], 35)
+        self.assertEqual(profile["normal_dev_overrides"], 36)
         self.assertEqual(profile["experimental_slots"], ["$02", "$03", "$33"])
         # The G5 entry point always passes the derived fail-closed set to the
         # generic experimental builder (whose fail_closed_slots=None path is
@@ -233,7 +233,7 @@ class DevG5ProfileHostTests(unittest.TestCase):
         self.assertEqual(len(self.g5), build_rom.IMAGE_BYTES)
         # 26 pre-#1204 overrides + $33 EX_DSPOFF and $47 MA_ATNI (OVERRIDES_HI)
         # + $01 CD_RESET, $03 CD_READ, $02 CD_BASE and $1D BM_FILES (DEV-only bodies).
-        self.assertEqual(profile["normal_dev_overrides"], 35)
+        self.assertEqual(profile["normal_dev_overrides"], 36)
         self.assertEqual(profile["normal_dev_overrides"], len(build_rom.overrides(ROOT)))
         self.assertEqual(profile["experimental_slots"], ["$02", "$03", "$33"])
         self.assertFalse(profile["release_eligible"])

@@ -13,16 +13,16 @@
         "variant": "main",
         "defines": []
       },
-      "sha256": "2487d4eccb351b16df11df3504fe8210916eb03217b56f9d6243d21a704fca7c",
+      "sha256": "e8527f957c8b085d68ab55c89e74568631b0e7bb4e35732f45cf5f0c959d4564",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "python3 tools/build_rom.py --mode debug; build_ipl_loader_bios(original, out, sel=0x0109, mode='debug', variant='main', defines=())",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "2487d4eccb351b16df11df3504fe8210916eb03217b56f9d6243d21a704fca7c",
-        "previous_sha256": "ca66e0acae62f62bf462740641f2a3b8f2f21573defab7b41fafa94055c2951a"
+        "measured_sha256": "e8527f957c8b085d68ab55c89e74568631b0e7bb4e35732f45cf5f0c959d4564",
+        "previous_sha256": "61f6a83f404ca0ab2c79770546f3be89d66d835e92f89367c4a5478c7e477572"
       },
       "approval": {
-        "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
+        "reference": "Round 70-S Owner rulings O-01/O-02 (development approval for the $4A DEV override, >=14B headroom capacity rule, and #1192 paired-NOP capacity recovery in the same round): re-pin approved for verification-measured candidate hashes after linking src/overrides/slot_4A.s (OVERRIDES) and removing the slot_22/slot_3E layout NOP pair (headroom 18B->16B measured). ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
       }
     },
     {
@@ -50,16 +50,16 @@
           "$2B": "stub"
         }
       },
-      "sha256": "e76e784307e804e62e74dbe2e8a1f055550abfc434a9fbe1faa4dea5d99da983",
+      "sha256": "8ebca5c72b0f076343433348398d2aa6decdc6d0f03a5e5d95d2141a180b7c8d",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "e76e784307e804e62e74dbe2e8a1f055550abfc434a9fbe1faa4dea5d99da983",
-        "previous_sha256": "3298def6a63dfd4b62a73ccee0ae5cc72f879c9e634ad68692e515a2f76e8a14"
+        "measured_sha256": "8ebca5c72b0f076343433348398d2aa6decdc6d0f03a5e5d95d2141a180b7c8d",
+        "previous_sha256": "e76e784307e804e62e74dbe2e8a1f055550abfc434a9fbe1faa4dea5d99da983"
       },
       "approval": {
-        "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
+        "reference": "Round 70-S Owner rulings O-01/O-02 (development approval for the $4A DEV override, >=14B headroom capacity rule, and #1192 paired-NOP capacity recovery in the same round): re-pin approved for verification-measured candidate hashes after linking src/overrides/slot_4A.s (OVERRIDES) and removing the slot_22/slot_3E layout NOP pair (headroom 18B->16B measured). ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
       }
     },
     {
@@ -87,16 +87,16 @@
           "$2B": "stub"
         }
       },
-      "sha256": "63d5b7157dd285c2158f7151de22364862d8eda956de0d2ca2201329f7066a9a",
+      "sha256": "329e152187a582dc09790ef1aaf5b8ddb183871e921503698c5a8f38dfe28e2b",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "63d5b7157dd285c2158f7151de22364862d8eda956de0d2ca2201329f7066a9a",
-        "previous_sha256": "341d98ca81539a3ce5bae06ca13428ec7c1b0187a18056254098beadd26a14d4"
+        "measured_sha256": "329e152187a582dc09790ef1aaf5b8ddb183871e921503698c5a8f38dfe28e2b",
+        "previous_sha256": "63d5b7157dd285c2158f7151de22364862d8eda956de0d2ca2201329f7066a9a"
       },
       "approval": {
-        "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
+        "reference": "Round 70-S Owner rulings O-01/O-02 (development approval for the $4A DEV override, >=14B headroom capacity rule, and #1192 paired-NOP capacity recovery in the same round): re-pin approved for verification-measured candidate hashes after linking src/overrides/slot_4A.s (OVERRIDES) and removing the slot_22/slot_3E layout NOP pair (headroom 18B->16B measured). ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
       }
     },
     {
@@ -124,16 +124,16 @@
           "$2B": "stub"
         }
       },
-      "sha256": "f0ced318e968c666f5549189ebdbca4410eb35a399bed864cfb1ae8fdc8e7d56",
+      "sha256": "93af95c1ab33d871f3159c46651e18d033779b0ff6664c6babd01ef89a11eabb",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "f0ced318e968c666f5549189ebdbca4410eb35a399bed864cfb1ae8fdc8e7d56",
-        "previous_sha256": "59963eb26dfd4eb0e2813b2d9adda696d7e2c51738ff2874d7dfeb27c4e9c338"
+        "measured_sha256": "93af95c1ab33d871f3159c46651e18d033779b0ff6664c6babd01ef89a11eabb",
+        "previous_sha256": "f0ced318e968c666f5549189ebdbca4410eb35a399bed864cfb1ae8fdc8e7d56"
       },
       "approval": {
-        "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
+        "reference": "Round 70-S Owner rulings O-01/O-02 (development approval for the $4A DEV override, >=14B headroom capacity rule, and #1192 paired-NOP capacity recovery in the same round): re-pin approved for verification-measured candidate hashes after linking src/overrides/slot_4A.s (OVERRIDES) and removing the slot_22/slot_3E layout NOP pair (headroom 18B->16B measured). ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
       }
     },
     {
@@ -161,16 +161,16 @@
           "$2B": "stub"
         }
       },
-      "sha256": "aec943ad2bc6ac576a7932c21bd5e777fc6959b607ac75abd85ef2d99cdcbc92",
+      "sha256": "9d1b6bd7e5ce5fe734a02c3be57a2bc30c40f51bf0aacacadc0df30c4f6a621a",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "aec943ad2bc6ac576a7932c21bd5e777fc6959b607ac75abd85ef2d99cdcbc92",
-        "previous_sha256": "6fb1b921850f71075b2bbd32bdc95a57ddc72484f8da75196d90a26a24e4aa59"
+        "measured_sha256": "9d1b6bd7e5ce5fe734a02c3be57a2bc30c40f51bf0aacacadc0df30c4f6a621a",
+        "previous_sha256": "aec943ad2bc6ac576a7932c21bd5e777fc6959b607ac75abd85ef2d99cdcbc92"
       },
       "approval": {
-        "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
+        "reference": "Round 70-S Owner rulings O-01/O-02 (development approval for the $4A DEV override, >=14B headroom capacity rule, and #1192 paired-NOP capacity recovery in the same round): re-pin approved for verification-measured candidate hashes after linking src/overrides/slot_4A.s (OVERRIDES) and removing the slot_22/slot_3E layout NOP pair (headroom 18B->16B measured). ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
       }
     },
     {
@@ -198,16 +198,16 @@
           "$2B": "stub"
         }
       },
-      "sha256": "83aef776213564295f54f698e07982603989268c2c91117faeef745decb910e8",
+      "sha256": "4c38cd8233df8d2c1721868fd37fcb9e01ca0d5ba4f7b01c2230e634fdaa50c4",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "83aef776213564295f54f698e07982603989268c2c91117faeef745decb910e8",
-        "previous_sha256": "8c1a7b41531b73078df084f19858a33ad3fe4ed232db8076da6c3e55b1735a64"
+        "measured_sha256": "4c38cd8233df8d2c1721868fd37fcb9e01ca0d5ba4f7b01c2230e634fdaa50c4",
+        "previous_sha256": "83aef776213564295f54f698e07982603989268c2c91117faeef745decb910e8"
       },
       "approval": {
-        "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
+        "reference": "Round 70-S Owner rulings O-01/O-02 (development approval for the $4A DEV override, >=14B headroom capacity rule, and #1192 paired-NOP capacity recovery in the same round): re-pin approved for verification-measured candidate hashes after linking src/overrides/slot_4A.s (OVERRIDES) and removing the slot_22/slot_3E layout NOP pair (headroom 18B->16B measured). ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
       }
     },
     {
@@ -235,16 +235,16 @@
           "$2B": "stub"
         }
       },
-      "sha256": "39e5839807a214aa5a6dbb963064acaec40ea4553e9449d912539deafc7233ae",
+      "sha256": "e2ed01f6ad4a6aa0fc70f7f6560eabe330fef461d357f949c44f51c369559594",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "39e5839807a214aa5a6dbb963064acaec40ea4553e9449d912539deafc7233ae",
-        "previous_sha256": "229408a260625f49789902b59b22651b69ea2bfad45b48552548e1ec69919044"
+        "measured_sha256": "e2ed01f6ad4a6aa0fc70f7f6560eabe330fef461d357f949c44f51c369559594",
+        "previous_sha256": "39e5839807a214aa5a6dbb963064acaec40ea4553e9449d912539deafc7233ae"
       },
       "approval": {
-        "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
+        "reference": "Round 70-S Owner rulings O-01/O-02 (development approval for the $4A DEV override, >=14B headroom capacity rule, and #1192 paired-NOP capacity recovery in the same round): re-pin approved for verification-measured candidate hashes after linking src/overrides/slot_4A.s (OVERRIDES) and removing the slot_22/slot_3E layout NOP pair (headroom 18B->16B measured). ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
       }
     },
     {
@@ -272,16 +272,16 @@
           "$2B": "stub"
         }
       },
-      "sha256": "475d34bffb2a2453b75196c3c23541e1dd144e36a0540ea6da32422a6653e044",
+      "sha256": "91ffbcbedaf256649135cc6811add99de67e614715b8c3ebff4cc62c54e5004c",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "475d34bffb2a2453b75196c3c23541e1dd144e36a0540ea6da32422a6653e044",
-        "previous_sha256": "f4591a12b7bdd490a425575b7fd4120eece666053c96a86b78d32d9387bd905c"
+        "measured_sha256": "91ffbcbedaf256649135cc6811add99de67e614715b8c3ebff4cc62c54e5004c",
+        "previous_sha256": "475d34bffb2a2453b75196c3c23541e1dd144e36a0540ea6da32422a6653e044"
       },
       "approval": {
-        "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
+        "reference": "Round 70-S Owner rulings O-01/O-02 (development approval for the $4A DEV override, >=14B headroom capacity rule, and #1192 paired-NOP capacity recovery in the same round): re-pin approved for verification-measured candidate hashes after linking src/overrides/slot_4A.s (OVERRIDES) and removing the slot_22/slot_3E layout NOP pair (headroom 18B->16B measured). ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
       }
     },
     {
@@ -309,16 +309,16 @@
           "$2B": "stub"
         }
       },
-      "sha256": "7b230ad2a49e280e598660558be052fa9168b0beec36e3610dd96b990780576f",
+      "sha256": "6c2d782cb4aff71347eed2d1e2cc464024402e9f61f948ee6cc50c1e14121806",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "7b230ad2a49e280e598660558be052fa9168b0beec36e3610dd96b990780576f",
-        "previous_sha256": "81a5c80fe1d890c4569535e6f8eb92352117f990764719b175dc54e3c5e63f0b"
+        "measured_sha256": "6c2d782cb4aff71347eed2d1e2cc464024402e9f61f948ee6cc50c1e14121806",
+        "previous_sha256": "7b230ad2a49e280e598660558be052fa9168b0beec36e3610dd96b990780576f"
       },
       "approval": {
-        "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
+        "reference": "Round 70-S Owner rulings O-01/O-02 (development approval for the $4A DEV override, >=14B headroom capacity rule, and #1192 paired-NOP capacity recovery in the same round): re-pin approved for verification-measured candidate hashes after linking src/overrides/slot_4A.s (OVERRIDES) and removing the slot_22/slot_3E layout NOP pair (headroom 18B->16B measured). ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
       }
     },
     {
@@ -346,16 +346,16 @@
           "$2B": "stub"
         }
       },
-      "sha256": "133bab1e76f276f2fac7cb66ff5841ed695a2d01f66af5d5cb9dc07781eb185c",
+      "sha256": "2cbc29310be2d6d386b17cc06776112b3b041b324baebca6c5cdbcc2099bee68",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "133bab1e76f276f2fac7cb66ff5841ed695a2d01f66af5d5cb9dc07781eb185c",
-        "previous_sha256": "bb53af15d64e6fa8803ba3836c239a5ba3fee98022491e320adb8a8dd49b54ed"
+        "measured_sha256": "2cbc29310be2d6d386b17cc06776112b3b041b324baebca6c5cdbcc2099bee68",
+        "previous_sha256": "133bab1e76f276f2fac7cb66ff5841ed695a2d01f66af5d5cb9dc07781eb185c"
       },
       "approval": {
-        "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
+        "reference": "Round 70-S Owner rulings O-01/O-02 (development approval for the $4A DEV override, >=14B headroom capacity rule, and #1192 paired-NOP capacity recovery in the same round): re-pin approved for verification-measured candidate hashes after linking src/overrides/slot_4A.s (OVERRIDES) and removing the slot_22/slot_3E layout NOP pair (headroom 18B->16B measured). ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
       }
     },
     {
@@ -383,16 +383,16 @@
           "$2B": "stub"
         }
       },
-      "sha256": "eb19ac752467d7d7c2e18c21e3eff7d483e6b574386baafcc87640115ac68d21",
+      "sha256": "41a3122dd2894b13bddd35a4e29fa52bb5ad323063148cf168a477e2f9147976",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "eb19ac752467d7d7c2e18c21e3eff7d483e6b574386baafcc87640115ac68d21",
-        "previous_sha256": "0ce57cf8e76cee0905ca7f1014f2a89e80f08978a55e101589784d02950b1b63"
+        "measured_sha256": "41a3122dd2894b13bddd35a4e29fa52bb5ad323063148cf168a477e2f9147976",
+        "previous_sha256": "eb19ac752467d7d7c2e18c21e3eff7d483e6b574386baafcc87640115ac68d21"
       },
       "approval": {
-        "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
+        "reference": "Round 70-S Owner rulings O-01/O-02 (development approval for the $4A DEV override, >=14B headroom capacity rule, and #1192 paired-NOP capacity recovery in the same round): re-pin approved for verification-measured candidate hashes after linking src/overrides/slot_4A.s (OVERRIDES) and removing the slot_22/slot_3E layout NOP pair (headroom 18B->16B measured). ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
       }
     },
     {
@@ -420,16 +420,16 @@
           "$2B": "stub"
         }
       },
-      "sha256": "a47056e20836ecf0bf47c84f575d5dff5a42890162e001c97d86e66fd38b4aea",
+      "sha256": "b6ea03a69a8f678806b1af9d80a6e036dab9318395c56c1ecd3b7aaa2be5b267",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "a47056e20836ecf0bf47c84f575d5dff5a42890162e001c97d86e66fd38b4aea",
-        "previous_sha256": "01ed265ab94ea2440d66e77c1d5e01ebbaaa076e1b381569cb182a2bae100905"
+        "measured_sha256": "b6ea03a69a8f678806b1af9d80a6e036dab9318395c56c1ecd3b7aaa2be5b267",
+        "previous_sha256": "a47056e20836ecf0bf47c84f575d5dff5a42890162e001c97d86e66fd38b4aea"
       },
       "approval": {
-        "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
+        "reference": "Round 70-S Owner rulings O-01/O-02 (development approval for the $4A DEV override, >=14B headroom capacity rule, and #1192 paired-NOP capacity recovery in the same round): re-pin approved for verification-measured candidate hashes after linking src/overrides/slot_4A.s (OVERRIDES) and removing the slot_22/slot_3E layout NOP pair (headroom 18B->16B measured). ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
       }
     },
     {
@@ -457,16 +457,16 @@
           "$2B": "stub"
         }
       },
-      "sha256": "84050618450f1e1e28f27e91ba822d77fae091e0861291dbdcb7def18ae0d79d",
+      "sha256": "49804306185acc6804c97848abcd7851df73b9207512de088070e3c0ed6e5b07",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "84050618450f1e1e28f27e91ba822d77fae091e0861291dbdcb7def18ae0d79d",
-        "previous_sha256": "c17f887bacd6ded96722faabf71c0660fb2a9f1b42b477f23f09bcce2766d6ed"
+        "measured_sha256": "49804306185acc6804c97848abcd7851df73b9207512de088070e3c0ed6e5b07",
+        "previous_sha256": "84050618450f1e1e28f27e91ba822d77fae091e0861291dbdcb7def18ae0d79d"
       },
       "approval": {
-        "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
+        "reference": "Round 70-S Owner rulings O-01/O-02 (development approval for the $4A DEV override, >=14B headroom capacity rule, and #1192 paired-NOP capacity recovery in the same round): re-pin approved for verification-measured candidate hashes after linking src/overrides/slot_4A.s (OVERRIDES) and removing the slot_22/slot_3E layout NOP pair (headroom 18B->16B measured). ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
       }
     },
     {
@@ -494,16 +494,16 @@
           "$2B": "stub"
         }
       },
-      "sha256": "fcfbdfebac49c9e46e4cd6cc68777a33cd5c715a95e029322d21dfa14ed02b44",
+      "sha256": "ee4f05667f9daf6be8b461a7a1c9fc7cff65dcb02d4b94bc85b78d3375f9781b",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "fcfbdfebac49c9e46e4cd6cc68777a33cd5c715a95e029322d21dfa14ed02b44",
-        "previous_sha256": "21d08cb0611d29d86520197c2009c18abd467a17ee9958e7d41d57a7b2467fed"
+        "measured_sha256": "ee4f05667f9daf6be8b461a7a1c9fc7cff65dcb02d4b94bc85b78d3375f9781b",
+        "previous_sha256": "fcfbdfebac49c9e46e4cd6cc68777a33cd5c715a95e029322d21dfa14ed02b44"
       },
       "approval": {
-        "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
+        "reference": "Round 70-S Owner rulings O-01/O-02 (development approval for the $4A DEV override, >=14B headroom capacity rule, and #1192 paired-NOP capacity recovery in the same round): re-pin approved for verification-measured candidate hashes after linking src/overrides/slot_4A.s (OVERRIDES) and removing the slot_22/slot_3E layout NOP pair (headroom 18B->16B measured). ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
       }
     },
     {
@@ -531,16 +531,16 @@
           "$2B": "stub"
         }
       },
-      "sha256": "0e818bf751e54d81108cbbed9d7ab1b5be31c492ac120afb7bcee4cc7821281b",
+      "sha256": "9b1762dfed1c7fac66040b6f9fa984b6bc90e068877dee89c352e5b018932045",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "0e818bf751e54d81108cbbed9d7ab1b5be31c492ac120afb7bcee4cc7821281b",
-        "previous_sha256": "4a053c42bee4674bea00774966eb7f9d4cf8edc1b0e8be3de830d5ffd0c98845"
+        "measured_sha256": "9b1762dfed1c7fac66040b6f9fa984b6bc90e068877dee89c352e5b018932045",
+        "previous_sha256": "0e818bf751e54d81108cbbed9d7ab1b5be31c492ac120afb7bcee4cc7821281b"
       },
       "approval": {
-        "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
+        "reference": "Round 70-S Owner rulings O-01/O-02 (development approval for the $4A DEV override, >=14B headroom capacity rule, and #1192 paired-NOP capacity recovery in the same round): re-pin approved for verification-measured candidate hashes after linking src/overrides/slot_4A.s (OVERRIDES) and removing the slot_22/slot_3E layout NOP pair (headroom 18B->16B measured). ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
       }
     },
     {
@@ -568,16 +568,16 @@
           "$2B": "stub"
         }
       },
-      "sha256": "4d6cb735eada64bdda37431b283e4605f24c0f542121cf78e96f367f431cbebb",
+      "sha256": "5534842848f59eb278e14ba8b250247d74dc3df3a20154692e8c4b9bc2e63225",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "4d6cb735eada64bdda37431b283e4605f24c0f542121cf78e96f367f431cbebb",
-        "previous_sha256": "69a0df499bd1ce4c38f286d2200c9fec5a935c985c30ffdc5a5980559ccdfb8e"
+        "measured_sha256": "5534842848f59eb278e14ba8b250247d74dc3df3a20154692e8c4b9bc2e63225",
+        "previous_sha256": "4d6cb735eada64bdda37431b283e4605f24c0f542121cf78e96f367f431cbebb"
       },
       "approval": {
-        "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
+        "reference": "Round 70-S Owner rulings O-01/O-02 (development approval for the $4A DEV override, >=14B headroom capacity rule, and #1192 paired-NOP capacity recovery in the same round): re-pin approved for verification-measured candidate hashes after linking src/overrides/slot_4A.s (OVERRIDES) and removing the slot_22/slot_3E layout NOP pair (headroom 18B->16B measured). ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
       }
     },
     {
@@ -605,16 +605,16 @@
           "$2B": "stub"
         }
       },
-      "sha256": "1daec64cd73b9245010cb9886579041526f715fd588e09911150ca93884ca5f7",
+      "sha256": "10408f13b7884cb84813a4026577d723a9983a97c6efecd9b096dd2ff93c057f",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "1daec64cd73b9245010cb9886579041526f715fd588e09911150ca93884ca5f7",
-        "previous_sha256": "dbf7911e5eb55b270f158e610ab734a6a5ff3f7761b3cf713ff54e6dfb921525"
+        "measured_sha256": "10408f13b7884cb84813a4026577d723a9983a97c6efecd9b096dd2ff93c057f",
+        "previous_sha256": "1daec64cd73b9245010cb9886579041526f715fd588e09911150ca93884ca5f7"
       },
       "approval": {
-        "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
+        "reference": "Round 70-S Owner rulings O-01/O-02 (development approval for the $4A DEV override, >=14B headroom capacity rule, and #1192 paired-NOP capacity recovery in the same round): re-pin approved for verification-measured candidate hashes after linking src/overrides/slot_4A.s (OVERRIDES) and removing the slot_22/slot_3E layout NOP pair (headroom 18B->16B measured). ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
       }
     },
     {
@@ -642,16 +642,16 @@
           "$2B": "experimental"
         }
       },
-      "sha256": "c40c2259c6e132950bb257ba789d51f2fc7eaa3e926deac33efde48f302cea8b",
+      "sha256": "a206d0132e5825774cda6f107ad2a679152482c2968531bedd443b29c9c23eff",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, private_input=False, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=experimental, cd_2C=experimental, cd_2B=experimental)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-        "measured_sha256": "c40c2259c6e132950bb257ba789d51f2fc7eaa3e926deac33efde48f302cea8b",
-        "previous_sha256": "f8ef0ea9c2879157c548c105b730f6b5e93607e6f674b12b816f14640006fc10"
+        "measured_sha256": "a206d0132e5825774cda6f107ad2a679152482c2968531bedd443b29c9c23eff",
+        "previous_sha256": "c40c2259c6e132950bb257ba789d51f2fc7eaa3e926deac33efde48f302cea8b"
       },
       "approval": {
-        "reference": "Owner O-02 B decision (PR #1340 comment 8060196132, Round 67): re-pin approved for verification-measured candidate hashes after $02/$1D DEV links and CR64/65 fixes; previous pin file state superseded. ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
+        "reference": "Round 70-S Owner rulings O-01/O-02 (development approval for the $4A DEV override, >=14B headroom capacity rule, and #1192 paired-NOP capacity recovery in the same round): re-pin approved for verification-measured candidate hashes after linking src/overrides/slot_4A.s (OVERRIDES) and removing the slot_22/slot_3E layout NOP pair (headroom 18B->16B measured). ABI/DEV_CALLABLE/release states unchanged (UNKNOWN/NOT_READY/false)."
       }
     }
   ]
