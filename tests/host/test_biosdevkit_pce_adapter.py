@@ -356,3 +356,111 @@ class TestAllZeroSourceRevisionCannotPassCR6202(unittest.TestCase):
                         pass
                 else:
                     STAGE6_EVIDENCE_CR62.write_bytes(saved)
+
+
+class TestCr6301InvalidationFailsClosed(unittest.TestCase):
+    def test_helper_raises_on_permission_error_and_tolerates_missing(self):
+        import tempfile
+        from pathlib import Path as _P
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as td:
+            out = _P(td)
+            # missing files tolerated
+            self.assertIsNone(adapter.invalidate_stale_outputs(out))
+            (out / "test-evidence-v3.json").write_text('{"result": "PASS"}')
+            real_unlink = _P.unlink
+
+            def denying_unlink(self_p, *a, **k):
+                if self_p.name == "test-evidence-v3.json":
+                    raise PermissionError(13, "Permission denied", str(self_p))
+                return real_unlink(self_p, *a, **k)
+
+            with patch.object(_P, "unlink", denying_unlink):
+                with self.assertRaises(adapter.StaleOutputInvalidationError):
+                    adapter.invalidate_stale_outputs(out)
+
+    def test_main_never_runs_harness_when_invalidation_fails(self):
+        import contextlib
+        import io
+        import subprocess
+        import tempfile
+        from pathlib import Path as _P
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as td:
+            out = _P(td) / "out"
+            out.mkdir(parents=True)
+            (out / "test-evidence-v3.json").write_text(
+                json.dumps({"schema_version": 3, "result": "PASS"}))
+            (out / "MANIFEST.sha256").write_text("stale\n")
+            real_unlink = _P.unlink
+
+            def denying_unlink(self_p, *a, **k):
+                if self_p.name == "test-evidence-v3.json":
+                    raise PermissionError(13, "Permission denied", str(self_p))
+                return real_unlink(self_p, *a, **k)
+
+            harness_calls = []
+
+            def fake_run(cmd, *a, **k):
+                harness_calls.append(cmd)
+                return subprocess.CompletedProcess(cmd, 0)
+
+            err = io.StringIO()
+            with patch.object(_P, "unlink", denying_unlink), \
+                    patch.object(adapter.subprocess, "run", side_effect=fake_run), \
+                    contextlib.redirect_stderr(err):
+                rc = adapter.main(["--out-dir", str(out),
+                                   "--source-revision", "c" * 40])
+            self.assertEqual(rc, 2)
+            self.assertEqual(harness_calls, [], "harness must not run when invalidation fails")
+            self.assertIn("failed to invalidate stale output", err.getvalue())
+            v3 = json.loads((out / "test-evidence-v3.json").read_text())
+            self.assertEqual(v3["result"], "BLOCKED")
+
+    @unittest.skipUnless(DEFAULT_ROM_CR62.is_file(), "default rom missing")
+    def test_pre_harness_stage6_invalidation_failure_blocks(self):
+        import contextlib
+        import io
+        import subprocess
+        import tempfile
+        from pathlib import Path as _P
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as td:
+            out = _P(td) / "out"
+            saved = STAGE6_EVIDENCE_CR62.read_bytes() if STAGE6_EVIDENCE_CR62.exists() else None
+            real_unlink = _P.unlink
+            try:
+                STAGE6_EVIDENCE_CR62.parent.mkdir(parents=True, exist_ok=True)
+                STAGE6_EVIDENCE_CR62.write_text('{"status": "PASS"}')
+                calls = {"n": 0}
+
+                def denying_unlink(self_p, *a, **k):
+                    if "stage6-api-entry" in str(self_p):
+                        calls["n"] += 1
+                        raise PermissionError(13, "Permission denied", str(self_p))
+                    return real_unlink(self_p, *a, **k)
+
+                harness_calls = []
+
+                def fake_run(cmd, *a, **k):
+                    harness_calls.append(cmd)
+                    return subprocess.CompletedProcess(cmd, 0)
+
+                err = io.StringIO()
+                with patch.object(_P, "unlink", denying_unlink), \
+                        patch.object(adapter.subprocess, "run", side_effect=fake_run), \
+                        contextlib.redirect_stderr(err):
+                    rc = adapter.main(["--out-dir", str(out),
+                                       "--source-revision", "c" * 40])
+                self.assertEqual(rc, 2)
+                self.assertGreaterEqual(calls["n"], 1)
+                self.assertEqual(harness_calls, [], "harness must not run")
+                self.assertIn("failed to invalidate stale output", err.getvalue())
+            finally:
+                if saved is None:
+                    try:
+                        STAGE6_EVIDENCE_CR62.unlink()
+                    except FileNotFoundError:
+                        pass
+                else:
+                    STAGE6_EVIDENCE_CR62.write_bytes(saved)
