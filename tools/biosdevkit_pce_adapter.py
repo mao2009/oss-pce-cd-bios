@@ -158,6 +158,29 @@ classify_outcomes = classify_outcome
 STALE_OUTPUT_NAMES = ("test-evidence-v3.json", "evidence.json", "trace.jsonl", "MANIFEST.sha256")
 
 
+class StaleOutputInvalidationError(OSError):
+    """Raised when a known stale output cannot be removed.
+
+    Only ``FileNotFoundError`` is tolerated by ``invalidate_stale_outputs``;
+    any other OSError (e.g. PermissionError) must propagate so callers can
+    fail closed instead of silently reusing stale evidence.
+    """
+
+    def __init__(self, path, cause):
+        self.path = Path(path)
+        self.cause = cause
+        super().__init__(str(cause))
+
+    def __str__(self):
+        return "failed to invalidate stale output {!r}: {!r}".format(self.path, self.cause)
+
+
+# Backwards/alternative names for the dedicated exception (defensive aliases).
+StaleOutputInvalidationFailed = StaleOutputInvalidationError
+StaleOutputsInvalidationError = StaleOutputInvalidationError
+StaleOutputError = StaleOutputInvalidationError
+
+
 def resolve_source_revision(arg, git_head_fn):
     """Resolve source revision and whether it is blocked/unknown.
 
@@ -180,7 +203,12 @@ def resolve_source_revision(arg, git_head_fn):
 
 
 def invalidate_stale_outputs(out_dir, stage6_evidence_path=None):
-    """Remove only the known stale output files (exact names) and optional stage6 evidence."""
+    """Remove only the known stale output files (exact names) and optional stage6 evidence.
+
+    Only ``FileNotFoundError`` is tolerated. Any other ``OSError`` (for example
+    ``PermissionError``) is re-raised as ``StaleOutputInvalidationError`` so a
+    stale artifact can never be silently reused.
+    """
     out_dir = Path(out_dir)
     for name in STALE_OUTPUT_NAMES:
         p = out_dir / name
@@ -188,16 +216,16 @@ def invalidate_stale_outputs(out_dir, stage6_evidence_path=None):
             p.unlink()
         except FileNotFoundError:
             pass
-        except OSError:
-            pass
+        except OSError as exc:
+            raise StaleOutputInvalidationError(p, exc) from exc
     if stage6_evidence_path is not None:
         p = Path(stage6_evidence_path)
         try:
             p.unlink()
         except FileNotFoundError:
             pass
-        except OSError:
-            pass
+        except OSError as exc:
+            raise StaleOutputInvalidationError(p, exc) from exc
     return None
 
 
@@ -302,7 +330,30 @@ def main(argv=None):
     rom = Path(args.rom) if args.rom else ROOT / "build" / mode / "bios-dev" / "dev-only-not-compatible-syscard3.pce"
     out_dir = Path(args.out_dir) if args.out_dir else ROOT / "build" / mode / "biosdevkit-pce"
     out_dir.mkdir(parents=True, exist_ok=True)
-    invalidate_stale_outputs(out_dir)
+    try:
+        invalidate_stale_outputs(out_dir)
+    except StaleOutputInvalidationError as exc:
+        sys.stderr.write(
+            "biosdevkit_pce_adapter: failed to invalidate stale output {}: {}\n".format(
+                exc.path, exc.cause))
+        run_id = args.run_id if args.run_id else uuid.uuid4().hex
+        source_revision, _source_blocked = resolve_source_revision(
+            args.source_revision, lambda: git_head(ROOT))
+        v3 = build_test_evidence_v3(
+            "BLOCKED", "INPUT_UNAVAILABLE",
+            rom_sha256="INPUT_UNAVAILABLE", source_revision=source_revision,
+            run_id=run_id, biosdevkit_validation="NOT_RUN",
+            biosdevkit_binary_sha256="NOT_RUN", biosdevkit_version="NOT_RUN",
+            geargrafx_revision="",
+        )
+        try:
+            _write_json(out_dir / "test-evidence-v3.json", v3)
+            summary = dict(v3)
+            summary["exit_code"] = 2
+            _write_json(out_dir / "evidence.json", summary)
+        except Exception:
+            pass
+        return 2
 
     run_id = args.run_id if args.run_id else uuid.uuid4().hex
 
@@ -424,7 +475,27 @@ def main(argv=None):
     # run harness
     harness_cmd = [sys.executable, str(ROOT / "tests" / "integration" / "geargrafx_stage6_api_entry.py"), "--mode", mode]
     stage6_evidence_path = ROOT / "build" / mode / "stage6-api-entry" / "evidence.json"
-    invalidate_stale_outputs(out_dir, stage6_evidence_path)
+    try:
+        invalidate_stale_outputs(out_dir, stage6_evidence_path)
+    except StaleOutputInvalidationError as exc:
+        sys.stderr.write(
+            "biosdevkit_pce_adapter: failed to invalidate stale output {}: {}\n".format(
+                exc.path, exc.cause))
+        v3 = _v3(
+            "BLOCKED", "INPUT_UNAVAILABLE",
+            rom_sha256=rom_sha, source_revision=source_revision,
+            run_id=run_id, biosdevkit_validation=bdk_validation,
+            biosdevkit_binary_sha256=bdk_sha, biosdevkit_version=bdk_version,
+            geargrafx_revision="",
+        )
+        try:
+            _write_json(out_dir / "test-evidence-v3.json", v3)
+            summary = dict(v3)
+            summary["exit_code"] = 2
+            _write_json(out_dir / "evidence.json", summary)
+        except Exception:
+            pass
+        return 2
     try:
         proc = subprocess.run(harness_cmd, cwd=ROOT, capture_output=True, text=True, timeout=args.timeout)
     except subprocess.TimeoutExpired:
