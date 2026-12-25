@@ -104,7 +104,8 @@ class TestReviewFixesRound62(unittest.TestCase):
                          ("BLOCKED", "MISMATCH"))
         self.assertEqual(adapter.coerce_blocked("FAIL", "MISMATCH", False),
                          ("FAIL", "MISMATCH"))
-        self.assertEqual(adapter.coerce_blocked("PASS", None, True), ("PASS", None))
+        self.assertEqual(adapter.coerce_blocked("PASS", None, True),
+                         ("BLOCKED", "INPUT_UNAVAILABLE"))
 
     def test_explicit_missing_bdk_fails_closed(self):
         # F-005
@@ -161,6 +162,52 @@ class TestCr6203Cr6204(unittest.TestCase):
         self.assertEqual(obs["biosdevkit_commit_pin_status"], "EXPECTED_NOT_VERIFIED_BY_BINARY")
         self.assertEqual(obs["biosdevkit_version"], "biosdevkit 0.1.0")
         self.assertEqual(obs["biosdevkit_binary_sha256"], "c" * 64)
+
+
+DEFAULT_ROM_CR62 = ROOT / "build" / "debug" / "bios-dev" / "dev-only-not-compatible-syscard3.pce"
+STAGE6_EVIDENCE_CR62 = ROOT / "build" / "debug" / "stage6-api-entry" / "evidence.json"
+
+
+@unittest.skipUnless(DEFAULT_ROM_CR62.is_file(), "default rom missing")
+class TestStaleValidStage6EvidenceNotReusedCR6201(unittest.TestCase):
+    def test_preplaced_valid_evidence_not_consumed_when_harness_writes_nothing(self):
+        # CR62-01 end-to-end (R63 review CR62-R4): a stale VALID stage6
+        # evidence.json pre-placed before the run must never be adopted.
+        import hashlib
+        import subprocess
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "out"
+            rom_sha = hashlib.sha256(DEFAULT_ROM_CR62.read_bytes()).hexdigest()
+            saved = STAGE6_EVIDENCE_CR62.read_bytes() if STAGE6_EVIDENCE_CR62.exists() else None
+            real_run = subprocess.run
+            try:
+                STAGE6_EVIDENCE_CR62.parent.mkdir(parents=True, exist_ok=True)
+                stale = {"status": "PASS", "rom_sha256": rom_sha,
+                         "geargrafx_revision": "deadbeef" * 5, "cases": {}}
+                STAGE6_EVIDENCE_CR62.write_text(json.dumps(stale), encoding="utf-8")
+
+                def fake_run(cmd, *a, **k):
+                    if (isinstance(cmd, (list, tuple)) and len(cmd) >= 2
+                            and "geargrafx_stage6_api_entry.py" in str(cmd[1])):
+                        return subprocess.CompletedProcess(cmd, 0)  # writes nothing
+                    return real_run(cmd, *a, **k)
+
+                with patch.object(adapter.subprocess, "run", side_effect=fake_run):
+                    rc = adapter.main(["--out-dir", str(out), "--source-revision", "c" * 40])
+                self.assertEqual(rc, 1)
+                v3 = json.loads((out / "test-evidence-v3.json").read_text())
+                self.assertEqual(v3["result"], "FAIL")
+            finally:
+                if saved is None:
+                    try:
+                        STAGE6_EVIDENCE_CR62.unlink()
+                    except FileNotFoundError:
+                        pass
+                else:
+                    STAGE6_EVIDENCE_CR62.write_bytes(saved)
 
 
 if __name__ == "__main__":
@@ -297,9 +344,10 @@ class TestAllZeroSourceRevisionCannotPassCR6202(unittest.TestCase):
                 with patch.object(adapter.subprocess, "run", side_effect=fake_run):
                     rc = adapter.main(["--out-dir", str(out),
                                        "--source-revision", "0" * 40])
-                self.assertNotEqual(rc, 0)
+                self.assertEqual(rc, 2)
                 v3 = json.loads((out / "test-evidence-v3.json").read_text())
-                self.assertNotEqual(v3["result"], "PASS")
+                self.assertEqual(v3["result"], "BLOCKED")
+                self.assertEqual(v3.get("reason"), "INPUT_UNAVAILABLE")
             finally:
                 if saved is None:
                     try:

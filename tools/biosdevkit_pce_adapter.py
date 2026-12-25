@@ -138,8 +138,12 @@ def classify_outcome(result, reason=None):
 
 
 def coerce_blocked(result, reason, source_blocked):
-    """All-zero unknown source_revision may only accompany BLOCKED (F-004)."""
-    if source_blocked and result == "FAIL":
+    """All-zero unknown source_revision may only accompany BLOCKED (F-004).
+
+    Both FAIL and PASS are coerced: no caller may accidentally emit a
+    PASS (or FAIL) v3 carrying an unknown revision (R63 review CR62-R2).
+    """
+    if source_blocked and result in ("FAIL", "PASS"):
         return "BLOCKED", (reason or "INPUT_UNAVAILABLE")
     return result, reason
 
