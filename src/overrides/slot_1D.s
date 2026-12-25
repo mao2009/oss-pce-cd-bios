@@ -7,8 +7,14 @@
 ; Contract: BM_FILES_DEV_V1 (project-defined, see
 ; docs/research/r64-bram-1d-dev-contract.md).
 ;
-; Bank2 signature ($5A at $D000) distinguishes linked vs $FF padding;
-; absent bank returns error 9 (C=1) via the shared restore. Body exit:
+; Bank2 signature distinguishes linked vs $FF padding BY BIT 7 ONLY
+; (Round 67 CR67-01): `bit $D000 / bmi @absent` accepts any value with
+; bit7=0 (linked signature $5A) and rejects bit7=1 (absent padding
+; $FF). This is sound only under the build invariant that bank2 is
+; either fully linked by the dev-multibank build (signature $5A at
+; $D000) or entirely $FF padding (bank0-only diagnostic images) --
+; a partially written/corrupt bank2 image is not a build the toolchain
+; can produce. Absent bank returns error 9 (C=1) via @restore. Body:
 ; A=0 + count in zp $1D + C=0 on success; A=error code (1..3) + C=1 on
 ; failure. The shared restore rebuilds C from A via CMP #$01 (success
 ; A=0 -> C=0; errors >=1 -> C=1) and loads the count on success.

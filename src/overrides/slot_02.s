@@ -6,8 +6,13 @@
 ; DEV_CALLABLE (no owner approval). ABI UNVERIFIED, release_eligible false.
 ;
 ; Bank2 is either fully linked ($D000=$5A) or $FF padding; the single-byte
-; signature check ($5A at $D000) distinguishes the two. When bank2 is absent
-; the wrapper returns error 9 instead of executing padding.
+; signature check distinguishes linked vs absent BY BIT 7 ONLY
+; (Round 67 CR67-01): `bit $D000 / bmi @absent` accepts bit7=0 (linked
+; $5A) and rejects bit7=1 (absent $FF padding). Sound under the build
+; invariant that bank2 is either fully linked (dev-multibank build) or
+; entirely $FF padding (bank0-only diagnostic images); a partially
+; written bank2 image is not producible by the toolchain. When bank2
+; is absent the wrapper returns error 9 instead of executing padding.
 ;
 ; Required behavior shape (36 B measured):
 ;   php; phx; tma #$40; tax; sei; lda #2; tam #$40; lda $D000; cmp #$5A;

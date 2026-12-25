@@ -155,7 +155,19 @@ def _get_rom_and_labels():
         return _ROM_CACHE[key]
     dev = ROOT / "build" / "debug" / "bios-dev"
     rom_path = dev / "dev-only-not-compatible-syscard3.pce"
-    if not rom_path.is_file():
+    # CR67-03 freshness: rebuild when any ROM source is newer than the ROM
+    # (CI builds fresh via `make dev-rom`; local direct runs reuse only a
+    # ROM+dev.lbl pair that postdates every src/*.s, *.cfg input).
+    stale = False
+    if rom_path.is_file() and (dev / "dev.lbl").is_file():
+        rom_mtime = rom_path.stat().st_mtime
+        src_root = ROOT / "src"
+        newest = 0.0
+        for pat in ("*.s", "*.cfg", "*.inc"):
+            for f in src_root.rglob(pat):
+                newest = max(newest, f.stat().st_mtime)
+        stale = newest > rom_mtime
+    if stale or not rom_path.is_file():
         import build_rom
         out = ROOT / "build" / "debug" / "stage6-bram-window" / "rombuild"
         out.mkdir(parents=True, exist_ok=True)

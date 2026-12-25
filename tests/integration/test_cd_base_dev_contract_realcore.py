@@ -123,11 +123,16 @@ class CdBaseDevContractRealCoreTests(unittest.TestCase):
                                "-DLBA_LO=0x45", "-DT1"])
         print(f"T1_CHARACTERIZATION A=${rec[0]:02X} P=${rec[1]:02X} "
               f"X=${rec[2]:02X} Y=${rec[3]:02X} recbase={rec[6:11].hex()}")
-        # Pinned-core characterization snapshot (2026-12-24): PLP-set T=1 at payload entry (no SET opcode), body/wrapper entered with T=0, caller T restored
-        # by PLP ($56: T=1 preserved, I=1, Z=1, C=0). This does NOT make T=1
-        # supported: mid-stream T=1 remains out of contract per
-        # docs/10-ad-reset-contract.md (memory-to-memory redirection).
+        # Pinned-core characterization: PLP-set T=1 survives to API entry
+        # (rec[12] = P recorded immediately before JSR $E006; CR67-02
+        # measured $55: T=1, I=1, Z=1, C=1 on the pinned core at entry).
+        # The wrapper/body completed this path correctly on the pinned
+        # core; caller T=1 is restored by PLP ($56: T=1, I=1, Z=1, C=0).
+        # This does NOT make T=1 supported: T=0 remains the hard caller
+        # precondition (docs/10-ad-reset-contract.md); this is a single
+        # pinned-core path characterization only.
         self.assertEqual(rec[0], 0x00)
+        self.assertEqual(rec[12] & 0x40, 0x40, "T=1 not present at API entry")
         self.assertEqual(rec[1] & 0x40, 0x40, "caller T=1 not restored by PLP")
         self.assertEqual(rec[6:11], bytes((0x01, 0x23, 0x45, 0xA5, 0x01)))
 

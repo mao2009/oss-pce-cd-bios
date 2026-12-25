@@ -45,6 +45,9 @@ payload_entry:
     sta TOC_RES+6
     ldx #$11
     ldy #$22
+    php
+    pla
+    sta PRES+12         ; P at API entry (CR67-02 T-flag evidence)
     jsr $E006           ; DEV $02 CD_BASE wrapper
     sta PRES            ; A (flags untouched by STA)
     php
