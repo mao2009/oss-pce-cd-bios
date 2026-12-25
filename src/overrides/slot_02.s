@@ -14,9 +14,9 @@
 ; written bank2 image is not producible by the toolchain. When bank2
 ; is absent the wrapper returns error 9 instead of executing padding.
 ;
-; Required behavior shape (36 B measured):
-;   php; phx; tma #$40; tax; sei; lda #2; tam #$40; lda $D000; cmp #$5A;
-;   bne @absent; jsr $C800; @restore: pha; txa; tam #$40; pla; plx; plp;
+; Required behavior shape (34 B measured after the Round 67 BIT shrink):
+;   php; phx; tma #$40; tax; sei; lda #2; tam #$40; bit $D000;
+;   bmi @absent; jsr $C800; @restore: pha; txa; tam #$40; pla; plx; plp;
 ;   cmp #$01; ora #$00; rts; @absent: lda #9; bra @restore
 ;
 ; PLP restores the caller's P, so the body's flags are rebuilt afterwards from
@@ -34,7 +34,7 @@
 ; body's $2400-$240C state writes, with MPR1 mapping work RAM ($F8; contract
 ; CD_BASE_DEV_V1). No safe refusal is possible once entry is reached: if
 ; those preconditions do not hold, the pushes/writes themselves are the
-; hazard. The bank2-absent path (signature != $5A) refuses with error 9 and
+; hazard. The bank2-absent path (bit7=1 padding) refuses with error 9 and
 ; performs no body call; its pushes are balanced by the restore path, but it
 ; still relies on the same stack validity. IRQ state: SEI masks interrupts
 ; before the MPR6 switch, and caller I is restored by PLP only after MPR6

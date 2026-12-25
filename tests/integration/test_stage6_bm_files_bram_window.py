@@ -158,7 +158,7 @@ def _get_rom_and_labels():
     # CR67-03 freshness: rebuild when any ROM source is newer than the ROM
     # (CI builds fresh via `make dev-rom`; local direct runs reuse only a
     # ROM+dev.lbl pair that postdates every src/*.s, *.cfg input).
-    stale = False
+    stale = not (dev / "dev.lbl").is_file()
     if rom_path.is_file() and (dev / "dev.lbl").is_file():
         rom_mtime = rom_path.stat().st_mtime
         src_root = ROOT / "src"
