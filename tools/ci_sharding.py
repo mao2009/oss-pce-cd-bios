@@ -60,6 +60,7 @@ INTEGRATION_SHARDS = {
         "test_cd_read_link_v1",
         "test_debugger_setup",
         "test_dev_g5_profile",
+        "test_g5_chain_02_4a_continuous",
         "test_g5_memopen_4a",
         "test_g5_progress",
         "test_g5_scrmod_25",
