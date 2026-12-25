@@ -524,7 +524,9 @@ cd_base_entry:
 ; Entry via bank0 wrapper src/overrides/slot_1D.s (MPR6=bank2, JSR $C900).
 ; Preconditions (caller obligations): T=0, valid stack in work RAM under
 ; MPR1=$F8. Entry PHP/PHA/PHX/PHY push before any validation.
-; Inputs: X=buffer lo, Y=buffer hi ($2000-$3FFF). Scratch: zp $F0-$F7 and
+; Inputs: buffer pointer lo/hi in $20FA/$20FB ($2000-$3FFF), set by
+; caller before JSR (X/Y are entry-transformed by the wrapper and are
+; preserved but carry no input meaning). Scratch: zp $F0-$F7 and
 ; $20FA/$20FB. Read-only: no BRAM/MMIO writes. See slot_1D.s header and
 ; docs/research/r64-bram-1d-dev-contract.md for the full contract.
 .setcpu "huc6280"
@@ -554,8 +556,6 @@ bm_files_dev_entry:
     tma #$10
     pha
     sei
-    stx AB_BUF_LO
-    sty AB_BUF_HI
     lda #$F7
     tam #$10
     lda AB_BUF_HI

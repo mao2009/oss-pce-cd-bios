@@ -13,6 +13,7 @@
 ; failure. The shared restore rebuilds C from A via CMP #$01 (success
 ; A=0 -> C=0; errors >=1 -> C=1) and loads the count on success.
 ; X/Y preserved by the body; caller MPR6 held in X across the call.
+; Buffer pointer input: $20FA=lo, $20FB=hi, set by caller before JSR.
 ; Preconditions: T=0, valid stack in work RAM under MPR1=$F8. Body
 ; scratch zp $F0-$F7 + $20FA/$20FB (documented in the body header).
 ; Wrapper-sized to keep the MA_MUL16S trampoline diagnostic placeable

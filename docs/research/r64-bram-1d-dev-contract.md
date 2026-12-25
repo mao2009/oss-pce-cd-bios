@@ -29,8 +29,9 @@ Implemented in `src/overrides/slot_1D.s` (bank0 wrapper) +
 `src/bank2/code_cd_read.s` BMFILES segment (bank2 body at $C900).
 Fixture/reference model: `tools/bm_files_dev_fixture.py`.
 
-- Entry: JSR $E057. Inputs: X=buffer lo, Y=buffer hi, buffer must be
-  $2000-$3FFF under MPR1. Preconditions: T=0, valid stack in work RAM.
+- Entry: JSR $E057. Inputs: buffer pointer lo/hi in $20FA/$20FB
+  (caller-set before JSR, same parameter-area convention as $03), buffer
+  must be $2000-$3FFF under MPR1. Preconditions: T=0, valid stack in work RAM.
 - DEV image (2048 B): magic `48 55 42 4D 00 A0 10 80` at $0000 (chosen to
   match Geargrafx-initialized images for the synthetic harness; not a
   genuine-format claim), then 14-byte entries: 12-byte NUL-padded name

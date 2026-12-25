@@ -54,8 +54,9 @@ def build_payload() -> bytes:
         emit(0xA9, b, 0x8D, (0x2000 + i) & 0xFF, (0x2000 + i) >> 8)
     emit(0x68, 0x92, 0x10)    # pla; tam #$10 (restore MPR4)
     emit(0x28)                # plp
-    # JSR $E057 (BM_FILES DEV) with buffer $3400
-    emit(0xA2, 0x00, 0xA0, 0x34)
+    # JSR $E057 (BM_FILES DEV) with buffer $3400 via $20FA/$20FB
+    emit(0xA9, 0x00, 0x8D, 0xFA, 0x20)
+    emit(0xA9, 0x34, 0x8D, 0xFB, 0x20)
     emit(0x20, 0x57, 0xE0)
     # bcs fail (C=1) -> halt-self at fail marker; fail block appended after main halt
     emit(0xB0, 0x00)          # bcs +0 (patched below)

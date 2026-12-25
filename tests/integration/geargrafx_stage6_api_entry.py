@@ -58,8 +58,8 @@ def payload(entry: int) -> bytes:
         0xA9, 0x00,              # lda #$00
         0x8D, PRES & 0xFF, PRES >> 8,        # sta $2F80
         0x8D, (PRES + 1) & 0xFF, (PRES + 1) >> 8,  # sta $2F81
-        0xA2, 0x00,              # ldx #$00 (buffer lo for $1D DEV)
-        0xA0, 0x34,              # ldy #$34 (buffer hi -> $3400)
+        0xA9, 0x00, 0x8D, 0xFA, 0x20,  # lda #0; sta $20FA (buffer lo)
+        0xA9, 0x34, 0x8D, 0xFB, 0x20,  # lda #$34; sta $20FB (buffer hi -> $3400)
         0x20, entry & 0xFF, entry >> 8,      # jsr entry
         0xA9, MARK_A, 0x8D, PRES & 0xFF, PRES >> 8,
         0xA9, MARK_B, 0x8D, (PRES + 1) & 0xFF, (PRES + 1) >> 8,
