@@ -133,7 +133,13 @@ def _run_case(test, with_sed: bool, expect_d_bit: int):
         disc = T.build_ipl_disc(folder / "case", T.INDEX01, payload=code)
         variant = folder / "case.pce"
         variant.write_bytes(rom_bytes)
-        records = t.execute(probe, variant, disc, labels, t.STEP_BUDGET)
+        print("CDSTATE-EXEC-START buf=", hex(buf_addr), flush=True)
+        try:
+            records = t.execute(probe, variant, disc, labels, t.STEP_BUDGET)
+        except Exception as exc:
+            print("CDSTATE-EXEC-ERROR", type(exc).__name__, str(exc)[:300], flush=True)
+            raise
+        print("CDSTATE-EXEC-DONE runs=", [(r.get("cycle"), r.get("reason")) for r in records.get("RUN", [])], flush=True)
     test.assertEqual([r["cycle"] for r in records["RUN"]], ["cold", "warm"])
     for run in records["RUN"]:
         t.check_halt_confirmation(run)
@@ -224,7 +230,13 @@ def _run_cdstate_case(test, buf_addr: int):
         disc = T.build_ipl_disc(folder / "case", T.INDEX01, payload=code)
         variant = folder / "case.pce"
         variant.write_bytes(rom_bytes)
-        records = t.execute(probe, variant, disc, labels, t.STEP_BUDGET)
+        print("CDSTATE-EXEC-START buf=", hex(buf_addr), flush=True)
+        try:
+            records = t.execute(probe, variant, disc, labels, t.STEP_BUDGET)
+        except Exception as exc:
+            print("CDSTATE-EXEC-ERROR", type(exc).__name__, str(exc)[:300], flush=True)
+            raise
+        print("CDSTATE-EXEC-DONE runs=", [(r.get("cycle"), r.get("reason")) for r in records.get("RUN", [])], flush=True)
     test.assertEqual([r["cycle"] for r in records["RUN"]], ["cold", "warm"])
     for run in records["RUN"]:
         print("CDSTATE-DIAG", run.get("cycle"), run.get("reason"),
