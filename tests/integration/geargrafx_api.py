@@ -840,7 +840,7 @@ def main():
                 if any(staging) or any(exec_page):
                     raise ValueError(f'IPL loader-fail staging/exec mismatch in the {cycle} cycle')
             evidence['observations']['loader_fail'] = loader_rows
-        for slot in (0, 0x48, 0x4A):
+        for slot in (0, 0x48, 0x49):  # $4A is a linked DEV override since Round 70; $49 remains a stub
             target = int.from_bytes(data[slot*3+1:slot*3+3], 'little')
             handler = int.from_bytes(data[target-0xe000+3:target-0xe000+5], 'little')
             variant = bytearray(data)
@@ -901,7 +901,7 @@ def main():
         from geargrafx_contracts import run_contracts
         evidence['cpu_contract_experiments'] = run_contracts(probe, data, output, cue)
     (output / 'geargrafx-api-evidence.json').write_text(json.dumps(evidence, indent=2) + '\n')
-    print('PASS real Geargrafx System Card diagnostic: reset/cold/warm, stub slots 00/48/4A + $50 WRAM body, original 4 negatives; '
+    print('PASS real Geargrafx System Card diagnostic: reset/cold/warm, stub slots 00/48/49 + $50 WRAM body, original 4 negatives; '
           '9 CPU/RAM/IRQ1/IRQ2/timer/JSR-slot experiments, 9 loader cases, 2 procedure + 3 interrupt negatives; '
           'slot 1E EX_GETVER returned its DEV-defined contract; A/X/Y/P/SP/MPR/RAM observed; NMI NOT_TESTED')
 
