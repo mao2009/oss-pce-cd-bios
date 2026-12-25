@@ -528,12 +528,13 @@ class MatchedSelectionRealCoreTests(unittest.TestCase):
                 self.assertNotIn("mpr0", rec)
 
     def test_variants_reach_expected_apis(self):
-        # A: 1 API ($02 stub X=2). B: $02 fake returns, $33 is a linked
-        # override that returns, and $03 is now an implemented DEV slot that
-        # returns error 9 for this payload's out-of-contract arguments, so the
-        # payload completes and halts at payload_halt. C: $02+$33 fake, same
-        # $03 result. D: 3 real + clean halt via RETVEC.
-        expected = {"A": ("api_unimplemented", 0x02), "B": ("cd_halt_ok", None),
+        # A: since PR #1340 linked the real DEV $02 override, the base
+        # loader no longer halts at the $02 stub: $02 returns (error path),
+        # $33 is a linked override that returns, and $03 is an implemented
+        # DEV slot returning error 9 for this payload's out-of-contract
+        # arguments, so A completes like B/C. B: $02 fake returns. C:
+        # $02+$33 fake, same $03 result. D: 3 real + clean halt via RETVEC.
+        expected = {"A": ("cd_halt_ok", None), "B": ("cd_halt_ok", None),
                     "C": ("cd_halt_ok", None), "D": ("cd_halt_ok", None)}
         for variant, (reason, x) in expected.items():
             records, _ = self.cases[variant]
@@ -684,14 +685,14 @@ class MatchedSelectionRealCoreTests(unittest.TestCase):
                 self.assertEqual([r["cycle"] for r in records["RUN"]], ["cold", "warm"])
                 recs = [unified_record(bytes.fromhex(r["buffer_hex"])) if variant == "D"
                         else None for r in records["RUN"]]
-                expected_stop = ("cd_halt_ok" if variant in ("B", "C") else "api_unimplemented")
+                expected_stop = ("cd_halt_ok" if variant in ("A", "B", "C") else "api_unimplemented")
                 for run in records["RUN"]:
                     if variant == "D":
                         self.assertEqual(run["pc"], self.manifest_d["trace_symbols"]["cd_halt_ok"])
                     else:
                         self.assertEqual(run["reason"], expected_stop)
                 stops[variant] = [r["reason"] for r in records["RUN"]]
-        self.assertEqual(stops["A"], ["api_unimplemented", "api_unimplemented"])
+        self.assertEqual(stops["A"], ["cd_halt_ok", "cd_halt_ok"])
         self.assertEqual(stops["B"], ["cd_halt_ok", "cd_halt_ok"])
         self.assertEqual(stops["C"], ["cd_halt_ok", "cd_halt_ok"])
         self.assertEqual(stops["D"], ["cd_halt_ok", "cd_halt_ok"])
@@ -699,7 +700,7 @@ class MatchedSelectionRealCoreTests(unittest.TestCase):
         for variant in ("A", "B", "C", "D"):
             records, _ = self.cases[variant]
             bufs = [r["buffer_hex"] for r in records["RUN"]]
-            # A/B/C halt early (buffers differ from D clean, but cold==warm per variant).
+            # cold==warm per variant (buffers may differ between variants).
             self.assertEqual(bufs[0], bufs[1])
 
     def test_commercial_is_not_run(self):

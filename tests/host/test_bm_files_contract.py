@@ -26,9 +26,16 @@ class BmFilesContractLedger(unittest.TestCase):
     def test_no_verified_claim(self):
         self.assertNotIn('VERIFIED', self.text.replace('UNVERIFIED', ''))
 
-    def test_no_slot_1d_override(self):
-        self.assertFalse((ROOT / 'src' / 'overrides' / 'slot_1D.s').exists())
-        self.assertFalse((ROOT / 'src' / 'overrides' / 'slot_1d.s').exists())
+    def test_dev_slot_1d_override_present_but_not_promoted(self):
+        # Round 64: project-defined BM_FILES_DEV_V1 override exists, but the
+        # genuine ABI stays UNKNOWN and the ledger stays NOT_READY.
+        self.assertTrue((ROOT / 'src' / 'overrides' / 'slot_1D.s').is_file())
+        ledger = json.loads((ROOT / 'spec' / 'dev_implementations.json').read_text())
+        entry = [s for s in ledger['slots'] if s.get('candidate_name') == 'BM_FILES'][0]
+        self.assertEqual(entry['state'], 'NOT_READY')
+        self.assertEqual(entry['abi_contract']['status'], 'UNKNOWN')
+        self.assertIsNotNone(entry['implementation'])
+        self.assertIsNone(entry['approval']['approved_by'])
 
     def test_claim_ledger_not_promoted(self):
         data = json.loads(CONTRACTS.read_text(encoding='utf-8'))
@@ -47,7 +54,9 @@ class BmFilesContractLedger(unittest.TestCase):
         entry = next(s for s in slots if s.get('id') == 29)
         self.assertEqual(entry['candidate_name'], 'BM_FILES')
         self.assertEqual(entry['state'], 'NOT_READY')
-        self.assertIsNone(entry['implementation'])
+        # Round 64: DEV implementation present, still NOT_READY / UNKNOWN ABI
+        self.assertIsNotNone(entry['implementation'])
+        self.assertEqual(entry['abi_contract']['status'], 'UNKNOWN')
 
     def test_no_jsr_gate_for_e057(self):
         gate_json = json.loads((ROOT / 'spec' / 'reference_jsr_gate.json').read_text(encoding='utf-8'))

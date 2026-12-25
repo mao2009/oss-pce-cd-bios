@@ -458,3 +458,317 @@ cr_delay:
     dey
     bne @outer
     rts
+
+; CD_BASE DEV body (slot $02) in bank2 CBASE segment (Round 48 lane B).
+; Project-defined contract CD_BASE_DEV_V1. NOT reference ABI.
+; Preconditions (enforced by caller/wrapper contract, not checked here):
+; valid stack in work RAM and MPR1 = work RAM window for the $2400 state
+; writes. Entry PHP/PHX/PHY push before any validation; see slot_02.s.
+.setcpu "huc6280"
+.segment "CBASE"
+.export cd_base_entry
+
+TOC_RES   = $3F60
+TOC_STATE = TOC_RES + 0
+TOC_LBA   = TOC_RES + 4
+ST_HI     = $2400
+ST_MID    = $2401
+ST_LO     = $2402
+ST_MAGIC  = $240B
+ST_VALID  = $240C
+MAGIC     = $A5
+ERR_NO_TOC = $82
+ERR_RANGE  = $83
+
+cd_base_entry:
+    php
+    phx
+    phy
+    lda TOC_STATE
+    bne @err_toc
+    lda TOC_LBA+2
+    cmp #$20
+    bcs @err_range
+    sta ST_HI
+    lda TOC_LBA+1
+    sta ST_MID
+    lda TOC_LBA
+    sta ST_LO
+    lda #MAGIC
+    sta ST_MAGIC
+    lda ST_VALID
+    ora #$01
+    sta ST_VALID
+    lda #$00
+    bra @done
+@err_toc:
+    lda #ERR_NO_TOC
+    bra @done
+@err_range:
+    lda #ERR_RANGE
+@done:
+    ply
+    plx
+    plp
+    ora #$00
+    beq @ok
+    sec
+    rts
+@ok:
+    clc
+    rts
+
+; BM_FILES DEV body (slot $1D) in bank2 BMFILES segment (Round 64).
+; Project-defined contract BM_FILES_DEV_V1. NOT reference ABI (genuine
+; $1D semantics UNKNOWN/BLOCKED, Issue #39). DEV ONLY, NOT DEV_CALLABLE.
+; Entry via bank0 wrapper src/overrides/slot_1D.s (MPR6=bank2, JSR $C900).
+; Preconditions (caller obligations): T=0, valid stack in work RAM under
+; MPR1=$F8. Entry PHP/PHA/PHX/PHY push before any validation.
+; Inputs: buffer pointer lo/hi in $20FA/$20FB ($2000-$3FFF), set by
+; caller before JSR (X/Y are entry-transformed by the wrapper and are
+; preserved but carry no input meaning). Scratch: zp $F0-$F7 and
+; $20FA/$20FB. Read-only: no BRAM/MMIO writes. See slot_1D.s header and
+; docs/research/r64-bram-1d-dev-contract.md for the full contract.
+.setcpu "huc6280"
+.segment "BMFILES"
+.export bm_files_dev_entry
+
+DEV_BM_BAD_MAGIC = $01
+DEV_BM_CORRUPT   = $02
+DEV_BM_BAD_BUF   = $03
+
+ZP_PTR_LO  = $F0
+ZP_PTR_HI  = $F1
+ZP_DST_LO  = $F2
+ZP_DST_HI  = $F3
+ZP_COUNT   = $F4
+ZP_LEFT    = $F5
+ZP_TMP     = $F6
+ZP_TMP_HI  = $F7
+AB_BUF_LO  = $20FA
+AB_BUF_HI  = $20FB
+
+bm_files_dev_entry:
+    php
+    pha
+    phx
+    phy
+    tma #$10
+    pha
+    sei
+    cld                   ; CR64-03: decimal mode off for ADC arithmetic
+    lda #$F7
+    tam #$10
+    lda AB_BUF_HI
+    cmp #$22
+    bcs @buf_lo_ok
+    jmp @err3
+@buf_lo_ok:
+    cmp #$40
+    bcc @buf_hi_ok
+    jmp @err3
+@buf_hi_ok:
+    lda $8000
+    cmp #$48
+    beq @magic1_ok
+    jmp @err1
+@magic1_ok:
+    lda $8001
+    cmp #$55
+    beq @magic2_ok
+    jmp @err1
+@magic2_ok:
+    lda $8002
+    cmp #$42
+    beq @magic3_ok
+    jmp @err1
+@magic3_ok:
+    lda $8003
+    cmp #$4D
+    beq @magic4_ok
+    jmp @err1
+@magic4_ok:
+    lda $8004
+    cmp #$00
+    beq @magic5_ok
+    jmp @err1
+@magic5_ok:
+    lda $8005
+    cmp #$A0
+    beq @magic6_ok
+    jmp @err1
+@magic6_ok:
+    lda $8006
+    cmp #$10
+    beq @magic7_ok
+    jmp @err1
+@magic7_ok:
+    lda $8007
+    cmp #$80
+    beq @magic8_ok
+    jmp @err1
+@magic8_ok:
+    lda #$08
+    sta ZP_PTR_LO
+    lda #$80
+    sta ZP_PTR_HI
+    lda #$00
+    sta ZP_COUNT
+@pass1:
+    lda ZP_PTR_HI
+    cmp #$88
+    bcc @bounds_ok
+    jmp @err2
+@bounds_ok:
+    ldy #$00
+    lda (ZP_PTR_LO),Y
+    beq @pass1_done
+    lda ZP_PTR_HI
+    cmp #$87
+    bcc @entry_ok
+    bne @entry_bad
+    lda ZP_PTR_LO
+    cmp #$F3
+    bcc @entry_ok
+@entry_bad:
+    jmp @err2
+@entry_ok:
+    ldy #$01
+@name_scan:
+    lda (ZP_PTR_LO),Y
+    beq @name_ok
+    iny
+    cpy #$0C
+    bne @name_scan
+    jmp @err2
+@name_ok:
+    inc ZP_COUNT
+    lda ZP_PTR_LO
+    clc
+    adc #14
+    sta ZP_PTR_LO
+    lda ZP_PTR_HI
+    adc #$00
+    sta ZP_PTR_HI
+    bra @pass1
+@pass1_done:
+    lda #$00
+    sta ZP_TMP
+    sta ZP_TMP_HI
+    ldx ZP_COUNT
+    beq @needed_done
+@needed_loop:
+    lda ZP_TMP
+    clc
+    adc #14
+    sta ZP_TMP
+    lda ZP_TMP_HI
+    adc #$00
+    sta ZP_TMP_HI
+    dex
+    bne @needed_loop
+@needed_done:
+    lda AB_BUF_LO
+    clc
+    adc ZP_TMP
+    sta ZP_TMP
+    lda AB_BUF_HI
+    adc ZP_TMP_HI
+    sta ZP_TMP_HI
+    cmp #$3F
+    bcc @capacity_ok
+    bne @cap_bad
+    lda ZP_TMP
+    cmp #$61
+    bcc @capacity_ok
+@cap_bad:
+    jmp @err3
+@capacity_ok:
+    ; CR65-01: reject overlap with CD state $2400-$240F (end in ZP_TMP/HI)
+    lda AB_BUF_HI
+    cmp #$24
+    bcs @cd_hi24
+    lda ZP_TMP_HI
+    cmp #$24
+    bcc @cd_ok
+    bne @cd_bad
+    lda ZP_TMP
+    beq @cd_ok
+    bra @cd_bad
+@cd_hi24:
+    bne @cd_ok
+    lda AB_BUF_LO
+    cmp #$10
+    bcs @cd_ok
+@cd_bad:
+    jmp @err3
+@cd_ok:
+    lda AB_BUF_LO
+    sta ZP_DST_LO
+    lda AB_BUF_HI
+    sta ZP_DST_HI
+    lda ZP_COUNT
+    sta ZP_LEFT
+    lda #$08
+    sta ZP_PTR_LO
+    lda #$80
+    sta ZP_PTR_HI
+@pass2:
+    lda ZP_LEFT
+    beq @success
+    ldy #$00
+@copy_loop:
+    lda (ZP_PTR_LO),Y
+    sta (ZP_DST_LO),Y
+    iny
+    cpy #14
+    bne @copy_loop
+    lda ZP_PTR_LO
+    clc
+    adc #14
+    sta ZP_PTR_LO
+    lda ZP_PTR_HI
+    adc #$00
+    sta ZP_PTR_HI
+    lda ZP_DST_LO
+    clc
+    adc #14
+    sta ZP_DST_LO
+    lda ZP_DST_HI
+    adc #$00
+    sta ZP_DST_HI
+    dec ZP_LEFT
+    bra @pass2
+@success:
+    lda ZP_COUNT
+    sta $1D                   ; count out via zp $1D (wrapper reads it)
+    pla
+    tam #$10
+    ply
+    plx
+    pla
+    plp
+    lda #$00
+    clc
+    ora #$00
+    rts
+@err1:
+    lda #DEV_BM_BAD_MAGIC
+    bra @fail
+@err2:
+    lda #DEV_BM_CORRUPT
+    bra @fail
+@err3:
+    lda #DEV_BM_BAD_BUF
+@fail:
+    sta ZP_TMP
+    pla
+    tam #$10
+    ply
+    plx
+    pla
+    plp
+    lda ZP_TMP
+    sec
+    ora #$00
+    rts

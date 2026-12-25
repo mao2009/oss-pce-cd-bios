@@ -67,7 +67,7 @@ B1_BODY = bytes((0x08, 0x48, 0xDA, 0x5A, 0x7A, 0xFA, 0x68, 0x28, 0x60))
 # OVERRIDES/FALLBACK layout; $35 FALLBACK stub moved $E1E6->$E1EB (+5). The 16
 # overlapping SHAs below were refreshed in 2293d0ec; this vector is refreshed to
 # the actual deterministic all-stub multibank-dev value.
-PAIR1_STUB35_VECTOR = (0x4C, 0xCD, 0xE1)  # $03 CD_READ (G5 redirect) removes its 5-byte FALLBACK stub: $35 stub $E1D2 -> $E1CD
+PAIR1_STUB35_VECTOR = (0x4C, 0xC3, 0xE1)  # $03 CD_READ (G5 redirect) removes its 5-byte FALLBACK stub ($E1D2->$E1CD), $02 CD_BASE proto link and $1D BM_FILES DEV link remove theirs (-10 more: $E1CD->$E1C3) (Round 67 re-pin under O-02)
 # $32 EX_DSPON re-pin (Issue #60): +35B slot_32 body (shared publish tail with
 # slot_2E); FALLBACK 59->58 stubs so api_unimplemented $E229->$E226 and all
 # later stubs/overrides shift -5/-3; OVERRIDES end $E7FE, $E800 floor intact.

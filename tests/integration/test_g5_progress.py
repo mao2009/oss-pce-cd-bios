@@ -97,12 +97,14 @@ class G5SyntheticMeasurementTests(unittest.TestCase):
         self.assertEqual(evidence["schema"], M.SCHEMA)
         self.assertEqual(evidence["pinned_geargrafx"], M.PINNED_GEARGRAFX)
         abc = evidence.get("comparison_abc", {})
-        # Measured on the pinned core: A reaches 1 API; B and C both reach
-        # 3 APIs ($02->$33->$03). $33 is an implemented linked override that
-        # returns (B) or is faked to RTS (C); $03 is an implemented DEV slot
-        # that returns error 9 for this payload's arguments. B/C are therefore
-        # not count-split and both halt cleanly after the three TABLE calls.
-        self.assertEqual((abc.get("A") or {}).get("apis"), 1)
+        # Measured on the pinned core: A, B and C all reach 3 APIs
+        # ($02->$33->$03). Since PR #1340 linked the real DEV $02 override,
+        # the base loader (A) no longer halts at the $02 stub: $02 returns
+        # (error path for this payload), $33 likewise, and $03 is an
+        # implemented DEV slot returning error 9. B/C additionally fake
+        # $02/$33 to RTS, which no longer changes count or sequence; both
+        # halt cleanly after the three TABLE calls.
+        self.assertEqual((abc.get("A") or {}).get("apis"), 3)
         self.assertEqual((abc.get("B") or {}).get("apis"), 3)
         self.assertEqual((abc.get("C") or {}).get("apis"), 3)
         # Both CD_RESET ($01) and CD_READ ($03) are implemented in this ROM.
@@ -110,7 +112,7 @@ class G5SyntheticMeasurementTests(unittest.TestCase):
         # chain must still be $02 -> $33 -> $03 and must never divert into
         # the newly implemented $01 (a count alone would not show that).
         synth = evidence["variants_synthetic"]
-        self.assertEqual([slot for slot, _ in synth["A"]["sequence_cold"]], [2])
+        self.assertEqual([slot for slot, _ in synth["A"]["sequence_cold"]], [2, 51, 3])
         for key in ("B", "C"):
             self.assertEqual([slot for slot, _ in synth[key]["sequence_cold"]], [2, 51, 3])
         # The count split no longer detects an ineffective C patch, so pin it

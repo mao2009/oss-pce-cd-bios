@@ -74,11 +74,11 @@ class SpecAndLedgerData(unittest.TestCase):
         self.assertEqual(ids, list(range(81)))
         self.assertEqual(all_slots(), set(range(81)))
 
-    def test_slot_02_is_cd_base_in_the_spec_and_has_no_override(self):
+    def test_slot_02_is_cd_base_in_the_spec_and_has_override(self):
         entries = {int(e["id"]): e for e in json.loads(SPEC_SLOTS.read_text(encoding="utf-8"))["slots"]}
         self.assertEqual(entries[0x02]["candidate_name"], "CD_BASE")
-        self.assertNotIn(0x02, implemented_slots())
-        self.assertFalse((OVERRIDES / "slot_02.s").exists())
+        self.assertIn(0x02, implemented_slots())
+        self.assertTrue((OVERRIDES / "slot_02.s").exists())
 
     def test_every_override_file_defines_its_own_slot_symbol(self):
         # content binding, not a file-existence check: the file must name the

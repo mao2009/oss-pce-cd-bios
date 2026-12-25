@@ -52,13 +52,21 @@
         "status": "UNKNOWN",
         "note": "reference System Card contract not verified; DEV-only project spec"
       },
-      "implementation": null,
-      "host_evidence": [],
+      "implementation": {
+        "source": "src/overrides/slot_02.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own DEV CD_BASE body in bank2 (src/bank2/code_cd_read.s, CBASE segment at $C800); bank0 wrapper in src/overrides/slot_02.s; Issue #12 / Round 48 lane B; NOT DEV_CALLABLE, no owner approval; ABI remains UNKNOWN"
+      },
+      "host_evidence": [
+        "tests/host/test_cd_base_slot02_dev_guard.py",
+        "tests/host/test_cd_base_slot02_observation.py"
+      ],
       "real_core_evidence": [],
       "approval": {
         "approved_by": null,
         "review_ref": null
-      }
+      },
+      "note": "DEV ROM implemented (real override linked in PR #1340); NOT_READY until owner approval is recorded. Genuine System Card ABI remains UNKNOWN."
     },
     {
       "id": 3,
@@ -501,13 +509,23 @@
         "status": "UNKNOWN",
         "note": "reference System Card contract not verified; DEV-only project spec"
       },
-      "implementation": null,
-      "host_evidence": [],
-      "real_core_evidence": [],
+      "implementation": {
+        "source": "src/overrides/slot_1D.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own DEV BM_FILES body in bank2 (src/bank2/code_cd_read.s, BMFILES segment at $C900); bank0 wrapper in src/overrides/slot_1D.s; contract BM_FILES_DEV_V1 (docs/research/r64-bram-1d-dev-contract.md); Issue #39 / Round 64; NOT DEV_CALLABLE, no owner approval; ABI remains UNKNOWN"
+      },
+      "host_evidence": [
+        "tests/host/test_bm_files_dev_fixture.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/geargrafx_stage6_api_entry.py",
+        "tests/integration/test_stage6_chain_02_1d_continuous.py"
+      ],
       "approval": {
         "approved_by": null,
         "review_ref": null
-      }
+      },
+      "note": "DEV ROM implemented (real override linked in PR #1340); NOT_READY until owner approval is recorded. Genuine System Card ABI remains UNKNOWN."
     },
     {
       "id": 30,

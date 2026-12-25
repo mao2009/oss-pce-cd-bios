@@ -1,0 +1,250 @@
+"""CR64-01 negative-control: $1D must read BRAM ($F7 via MPR4=$8000 window),
+not Work RAM ($2000 MPR1 window). Round 65.
+
+One normal-DEV payload stages two different directories:
+  - Work RAM $2000: valid magic + entry "WRONG_RAM" (the old buggy reads)
+  - BRAM $8000 (MPR4=$F7): valid magic + entry "BRAM_OK"
+then calls $E057 with buffer $3400. Correct behavior enumerates BRAM_OK
+only; the pre-fix body read the WRAM directory (RED). Also asserts BRAM
+bytes unchanged after the call (payload re-reads them) and MPR4 restored
+(payload checks MPR4 via TMA after return).
+
+BM_FILES_DEV_V1 is project-defined; genuine $1D ABI remains UNKNOWN.
+Synthetic media/BRAM only; NOT compatible, release_eligible=false.
+"""
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tests" / "integration")]
+
+import geargrafx_1279_ipl_connect as T
+import geargrafx_1274_boot_transition as t
+from bm_files_dev_fixture import build_dev_bram_image, DEV_MAGIC
+
+WRONG = build_dev_bram_image([(b"WRONG_RAM", 7)])[:8 + 14 + 1]
+RIGHT = build_dev_bram_image([(b"BRAM_OK", 9)])[:8 + 14 + 1]
+EXPECTED_BUF = build_dev_bram_image([(b"BRAM_OK", 9)])[8:8 + 14]
+
+
+def _emit_writes(code: bytearray, base: int, data: bytes) -> None:
+    for i, b in enumerate(data):
+        code.extend((0xA9, b, 0x8D, (base + i) & 0xFF, (base + i) >> 8))
+
+
+def build_payload(with_sed: bool, buf_addr: int = 0x3400, cdstate: bool = False) -> bytes:
+    code = bytearray()
+    def emit(*bs):
+        code.extend(bs)
+    emit(0x78)                # sei (deterministic vs IRQ races, CR66 CI flake)
+    emit(0xA9, 0x00)
+    for a in (0x2F80, 0x2F81, 0x2F82, 0x2F83, 0x2F84, 0x2F85, 0x2F86, 0x2F87, 0x2F88, 0x2F89, *range(0x2F90, 0x2FA0)):
+        emit(0x8D, a & 0xFF, a >> 8)
+    # WRONG directory into Work RAM $2000 (MPR1 window, already mapped)
+    if not cdstate:
+        _emit_writes(code, 0x2000, WRONG)
+    # RIGHT directory into BRAM $8000 via MPR4=$F7 (save/restore MPR4)
+    emit(0x08)                # php
+    emit(0x43, 0x10, 0x48)    # tma #$10; pha
+    emit(0xA9, 0xF7, 0x53, 0x10)  # lda #$F7; tam #$10
+    _emit_writes(code, 0x8000, RIGHT)
+    emit(0x68, 0x53, 0x10)  # pla; tam #$10    # pla; tam #$10
+    emit(0x28)                # plp
+    # distinctive MPR values before the call (CR65-02 restore checks)
+    emit(0xA9, 0x00, 0x53, 0x10)  # lda #0; tam #$10 (MPR4=0)
+    emit(0xA9, 0x07, 0x53, 0x40)  # lda #7; tam #$40 (MPR6=7, BIOS bank)
+    if with_sed:
+        emit(0xF8)            # sed (D=1 on entry to $1D)
+    if cdstate:
+        # stamp CD-state pattern just before the call (CR65-01)
+        for i in range(16):
+            emit(0xA9, 0x5A + i, 0x8D, (0x2400 + i) & 0xFF, (0x2400 + i) >> 8)
+    emit(0xA9, buf_addr & 0xFF, 0x8D, 0xFA, 0x20)
+    emit(0xA9, buf_addr >> 8, 0x8D, 0xFB, 0x20)
+    emit(0x20, 0x57, 0xE0)    # jsr $E057
+    if cdstate:
+        emit(0x08, 0x68, 0x29, 0x01, 0x8D, 0x87, 0x2F)  # php pla and#1 -> $2F87 carry
+        emit(0xAD, 0x00, 0x24, 0x8D, 0x88, 0x2F)        # lda $2400 -> $2F88
+        emit(0xAD, 0x0F, 0x24, 0x8D, 0x89, 0x2F)        # lda $240F -> $2F89
+        emit(0xA2, 0x00)                                # ldx #0
+        _loop = len(code)
+        emit(0xBD, 0x00, 0x24, 0x9D, 0x90, 0x2F)        # lda $2400,x; sta $2F90,x
+        emit(0xE8, 0xE0, 0x10)                          # inx; cpx #16
+        _bne = len(code)
+        emit(0xD0, 0x00)                                # bne loop (patched)
+        code[_bne + 1] = (_loop - (_bne + 2)) & 0xFF
+    emit(0x43, 0x10, 0x8D, 0x85, 0x2F)  # tma #$10; sta $2F85 (MPR4 after)
+    emit(0x43, 0x40, 0x8D, 0x86, 0x2F)  # tma #$40; sta $2F86 (MPR6 after)
+    # after return: D must be restored to caller's (1 if with_sed else 0);
+    # record P bit3 (D) into $2F84 low nibble via php/pla/and
+    emit(0x08, 0x68)          # php; pla
+    emit(0x29, 0x08)          # and #$08
+    emit(0x8D, 0x84, 0x2F)
+    emit(0xA9, 0xA1, 0x8D, 0x80, 0x2F)       # sentinel A1: $1D returned
+    # verify BRAM first entry still "BRAM_OK": map MPR4=$F7, check $8008='B'
+    emit(0x43, 0x10, 0x48)
+    emit(0xA9, 0xF7, 0x53, 0x10)  # lda #$F7; tam #$10
+    emit(0xAD, 0x08, 0x80)    # lda $8008
+    emit(0xC9, 0x42)          # cmp #'B'
+    bne_pos = len(code)
+    emit(0xD0, 0x00)          # bne fail (patched)
+    emit(0x68, 0x53, 0x10)  # pla; tam #$10    # pla; tam #$10 (restore MPR4)
+        # copy full BRAM $8000-$87FF to WRAM $3800 for whole-image immutability check
+    emit(0x43, 0x10, 0x48)    # tma #$10; pha (save MPR4=0)
+    emit(0xA9, 0xF7, 0x53, 0x10)
+    emit(0xA9, 0x00, 0x85, 0xF0, 0xA9, 0x80, 0x85, 0xF1)  # src zp $8000
+    emit(0xA9, 0x00, 0x85, 0xF2, 0xA9, 0x38, 0x85, 0xF3)  # dst zp $3800
+    emit(0xA9, 0x08, 0x85, 0xF4)                          # pages left = 8
+    emit(0xA0, 0x00)                                      # ldy #0
+    _copy_loop = len(code)
+    emit(0xB1, 0xF0, 0x91, 0xF2)                          # lda ($F0),y; sta ($F2),y
+    emit(0xC8)                                            # iny
+    emit(0xD0, 0xF9)                                      # bne copy_loop (-7)
+    emit(0xE6, 0xF1, 0xE6, 0xF3)                          # inc src_hi; inc dst_hi
+    emit(0xC6, 0xF4)                                      # dec pages
+    _dec_pos = len(code)
+    emit(0xD0, 0x00)                                      # bne copy_loop (patched)
+    code[_dec_pos + 1] = (_copy_loop - (_dec_pos + 2)) & 0xFF
+    emit(0x68, 0x53, 0x10)    # pla; tam #$10 (restore MPR4)
+    emit(0x20, 0x5A, 0xE0)    # jsr $E05A control
+    emit(0xA9, 0xA2, 0x8D, 0x81, 0x2F)       # A2: downstream reached
+    halt_pos = len(code)
+    emit(0x80, 0xFE)          # bra self (payload halt)
+    fail_pos = len(code)
+    emit(0x68, 0x53, 0x10)  # pla; tam #$10    # restore MPR4 on fail path too
+    emit(0x80, 0xFE)
+    code[bne_pos + 1] = (fail_pos - (bne_pos + 2)) & 0xFF
+    return bytes(code), halt_pos
+
+
+_PROBE_CACHE = {}
+
+
+def _get_probe(out):
+    key = str(out)
+    if key not in _PROBE_CACHE:
+        _PROBE_CACHE[key] = t.compile_probe(
+            out, "geargrafx_cdread_probe.cpp", "geargrafx-stage6-bram-probe")
+    return _PROBE_CACHE[key]
+
+
+def _run_case(test, with_sed: bool, expect_d_bit: int, buf_addr: int = 0x3400, cdstate: bool = False):
+    try:
+        return _run_case_inner(test, with_sed, expect_d_bit, buf_addr, cdstate)
+    except Exception:
+        import sys as _s, traceback as _tb
+        _tb.print_exc(file=_s.stderr)
+        raise
+
+
+_ROM_CACHE = {}
+
+
+def _get_rom_and_labels():
+    """Return (rom_bytes, dev_dir) building the DEV ROM if not yet built.
+
+    CI shard runners do not pre-build build/debug; an earlier test in the
+    shard may build it later, so order must not matter (CR66-01 CI fix).
+    """
+    key = "rom"
+    if key in _ROM_CACHE:
+        return _ROM_CACHE[key]
+    dev = ROOT / "build" / "debug" / "bios-dev"
+    rom_path = dev / "dev-only-not-compatible-syscard3.pce"
+    # CR67-03 freshness: rebuild when any ROM source is newer than the ROM
+    # (CI builds fresh via `make dev-rom`; local direct runs reuse only a
+    # ROM+dev.lbl pair that postdates every src/*.s, *.cfg input).
+    stale = not (dev / "dev.lbl").is_file()
+    if rom_path.is_file() and (dev / "dev.lbl").is_file():
+        rom_mtime = rom_path.stat().st_mtime
+        src_root = ROOT / "src"
+        newest = 0.0
+        for pat in ("*.s", "*.cfg", "*.inc"):
+            for f in src_root.rglob(pat):
+                newest = max(newest, f.stat().st_mtime)
+        stale = newest > rom_mtime
+    if stale or not rom_path.is_file():
+        import build_rom
+        out = ROOT / "build" / "debug" / "stage6-bram-window" / "rombuild"
+        out.mkdir(parents=True, exist_ok=True)
+        built = build_rom.build(out, mode="debug", root=ROOT)
+        if not (out / "dev.lbl").is_file():
+            raise ValueError("built rom missing dev.lbl")
+        _ROM_CACHE[key] = (built.read_bytes(), out)
+        return _ROM_CACHE[key]
+    _ROM_CACHE[key] = (rom_path.read_bytes(), dev)
+    return _ROM_CACHE[key]
+
+
+def _run_case_inner(test, with_sed: bool, expect_d_bit: int, buf_addr: int = 0x3400, cdstate: bool = False):
+    import sys as _sys
+    print("CASE-START", hex(buf_addr), cdstate, flush=True)
+    code, halt_off = build_payload(with_sed, buf_addr=buf_addr, cdstate=cdstate)
+    halt = 0x3000 + halt_off
+    rom_bytes, dev = _get_rom_and_labels()
+    symbols = t.parse_needed_labels(dev / "dev.lbl", T.NEEDED + ("api_unimplemented",))
+    out = ROOT / "build" / "debug" / "stage6-bram-window"
+    out.mkdir(parents=True, exist_ok=True)
+    probe = _get_probe(out)
+    with tempfile.TemporaryDirectory(prefix="pce-bramwin-") as tmp:
+        folder = Path(tmp)
+        labels = out / (f"labels-cd{buf_addr:04x}.txt" if cdstate else ("labels-sed.txt" if with_sed else "labels.txt"))
+        labels.write_text("".join(f"{k} {v:04x}\n" for k, v in symbols.items())
+                          + f"ipl_payload_halt {halt:04x}\n", encoding="ascii")
+        disc = T.build_ipl_disc(folder / "case", T.INDEX01, payload=code)
+        variant = folder / "case.pce"
+        variant.write_bytes(rom_bytes)
+        try:
+            records = t.execute(probe, variant, disc, labels, t.STEP_BUDGET)
+        except Exception:
+            raise
+    test.assertEqual([r["cycle"] for r in records["RUN"]], ["cold", "warm"])
+    for run in records["RUN"]:
+        t.check_halt_confirmation(run)
+        test.assertEqual(run["reason"], "ipl_payload_halt", run)
+        test.assertEqual(run["pc"], halt, run)
+        buf = bytes.fromhex(run["buffer_hex"])
+        def at(addr, n=1):
+            return buf[addr - t.BUFFER_BASE:addr - t.BUFFER_BASE + n]
+        test.assertEqual(at(0x2F80), b"\xa1", "sentinel A1 missing")
+        test.assertEqual(at(0x2F81), b"\xa2", "BRAM re-read/downstream failed")
+        test.assertEqual(at(0x2F84)[0] & 0x08, expect_d_bit,
+                         f"D flag not restored (got {at(0x2F84)[0]:#x})")
+        if cdstate:
+            test.assertEqual(at(0x2F87), b"\x01", "expected C=1 refusal for CD-state buffer")
+            test.assertEqual(at(0x2F88), b"\x5a", "CD state first byte modified")
+            test.assertEqual(at(0x2F89), b"\x69", "CD state last byte modified")
+            test.assertEqual(at(0x2F90, 16), bytes(0x5A + i for i in range(16)),
+                             "CD state $2400-$240F not fully intact")
+        else:
+            test.assertEqual(at(0x3400, 14), EXPECTED_BUF,
+                             f"buffer must contain BRAM_OK entry, got {at(0x3400,14)!r}")
+        test.assertEqual(at(0x2F85), bytes((0x00,)), "MPR4 not restored to caller $00")
+        test.assertEqual(at(0x2F86), bytes((0x07,)), "MPR6 not restored to caller $07")
+        test.assertEqual(at(0x3800, 2048), build_dev_bram_image([(b"BRAM_OK", 9)]),
+                         "BRAM full 2048B image changed by $1D call")
+
+
+class BmFilesBramWindow(unittest.TestCase):
+    def test_reads_bram_not_work_ram_d0(self):
+        _run_case(self, with_sed=False, expect_d_bit=0)
+
+    def test_reads_bram_not_work_ram_d1(self):
+        _run_case(self, with_sed=True, expect_d_bit=0x08)
+
+
+
+
+
+class BmFilesCdStateProtection(unittest.TestCase):
+    def test_buf_2400_refused_and_cd_state_intact(self):
+        _run_case(self, with_sed=False, expect_d_bit=0, buf_addr=0x2400, cdstate=True)
+
+    def test_buf_crossing_2400_refused(self):
+        _run_case(self, with_sed=False, expect_d_bit=0, buf_addr=0x23F8, cdstate=True)
+if __name__ == "__main__":
+    unittest.main()

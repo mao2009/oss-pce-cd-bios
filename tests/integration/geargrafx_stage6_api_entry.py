@@ -13,9 +13,10 @@ measures the next boundary without inventing API behavior:
        -> write the sentinels only if the call returned
        -> bra self
 
-- $1E (EX_GETVER) is the positive control: the DEV body returns, so the
-  sentinels are written. This proves API dispatch works after the handoff.
-- $02, $4A and $1D are currently fail-closed stubs. The expected result is a
+- $1E (EX_GETVER) and $02 (CD_BASE) are the positive controls: the DEV
+  bodies return, so the sentinels are written. This proves API dispatch
+  works after the handoff.
+- $4A and $1D are currently fail-closed stubs. The expected result is a
   confirmed halt at `api_unimplemented` with X == slot, the sentinels still
   clear and the IPL result block showing a clean launch (code 0 / stage 8).
 
@@ -42,8 +43,8 @@ from api_halt_classify import API_UNIMPLEMENTED_HALT, classify, implemented_slot
 PRES = 0x2F80
 MARK_A = 0xAB
 MARK_B = 0xCD
-CONTROL = (0x1E, "ex_getver")
-TRAPS = ((0x02, "cd_base"), (0x4A, "key_bios_ex_memopen"), (0x1D, "bm_files"))
+CONTROLS = ((0x1E, "ex_getver"), (0x02, "cd_base"), (0x1D, "bm_files"))
+TRAPS = ((0x4A, "key_bios_ex_memopen"),)
 
 
 def entry_of(slot: int) -> int:
@@ -57,6 +58,8 @@ def payload(entry: int) -> bytes:
         0xA9, 0x00,              # lda #$00
         0x8D, PRES & 0xFF, PRES >> 8,        # sta $2F80
         0x8D, (PRES + 1) & 0xFF, (PRES + 1) >> 8,  # sta $2F81
+        0xA9, 0x00, 0x8D, 0xFA, 0x20,  # lda #0; sta $20FA (buffer lo)
+        0xA9, 0x34, 0x8D, 0xFB, 0x20,  # lda #$34; sta $20FB (buffer hi -> $3400)
         0x20, entry & 0xFF, entry >> 8,      # jsr entry
         0xA9, MARK_A, 0x8D, PRES & 0xFF, PRES >> 8,
         0xA9, MARK_B, 0x8D, (PRES + 1) & 0xFF, (PRES + 1) >> 8,
@@ -118,9 +121,10 @@ def main():
     if missing:
         raise ValueError(f"normal DEV boot is missing labels: {missing}")
     implemented = implemented_slots()
-    if CONTROL[0] not in implemented:
-        raise ValueError(f"control slot ${CONTROL[0]:02X} is no longer implemented; "
-                         "the dispatch/return positive control is invalid")
+    for slot, _name in CONTROLS:
+        if slot not in implemented:
+            raise ValueError(f"control slot ${slot:02X} is no longer implemented; "
+                             "the dispatch/return positive control is invalid")
     for slot, _name in TRAPS:
         if slot in implemented:
             raise ValueError(f"slot ${slot:02X} is now implemented; update this Stage-6 blocker baseline")
@@ -130,7 +134,7 @@ def main():
     results = {}
     with tempfile.TemporaryDirectory(prefix="pce-stage6-") as tmp:
         folder = Path(tmp)
-        for slot, name in (CONTROL, *TRAPS):
+        for slot, name in (*CONTROLS, *TRAPS):
             code = payload(entry_of(slot))
             halt = 0x3000 + len(code) - 2
             labels = out / f"labels-{slot:02X}.txt"
@@ -140,7 +144,7 @@ def main():
             variant = folder / f"{name}.pce"
             variant.write_bytes(rom_bytes)
             records = t.execute(probe, variant, disc, labels, t.STEP_BUDGET)
-            trap = slot != CONTROL[0]
+            trap = slot not in {s for s, _ in CONTROLS}
             observed = judge_records(records, symbols, slot, halt, symbols["api_unimplemented"], trap)
             results[name] = {"slot": f"${slot:02X}", "entry": f"${entry_of(slot):04X}",
                              "expected": "TRAP" if trap else "RETURN", **observed}

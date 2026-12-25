@@ -42,9 +42,9 @@ def _records(calls, runs):
 
 
 class ProductionWiringGuardTests(unittest.TestCase):
-    def test_no_slot_02_override_on_disk(self):
-        self.assertNotIn(0x02, overrides())
-        self.assertFalse((ROOT / "src" / "overrides" / "slot_02.s").exists())
+    def test_slot_02_override_is_the_linked_dev_wrapper(self):
+        self.assertIn(0x02, overrides())
+        self.assertTrue((ROOT / "src" / "overrides" / "slot_02.s").exists())
 
     def test_slot_33_override_is_the_linked_dev_body(self):
         # $33 EX_DSPOFF is a normal DEV override now (#1193), so it is NOT a

@@ -304,7 +304,7 @@ class DirectPlacementContractTests(unittest.TestCase):
         self.assertEqual(entry["state"], "NOT_READY")
         self.assertEqual(entry["approval"], {"approved_by": None, "review_ref": None})
         implemented = sum(1 for slot in ledger["slots"] if slot["implementation"])
-        self.assertEqual((implemented, len(ledger["slots"]) - implemented), (33, 48))
+        self.assertEqual((implemented, len(ledger["slots"]) - implemented), (35, 46))
 
     def test_owner_ruling_recorded_and_link_landed(self):
         doc = (ROOT / "docs" / "62-ex-dmamod-placement.md").read_text(encoding="utf-8")

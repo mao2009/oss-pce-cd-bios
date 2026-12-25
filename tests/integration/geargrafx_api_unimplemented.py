@@ -2,8 +2,10 @@
 
 Synthetic media only, DEV 256 KiB image (unchanged build), loaded through LoadBiosFromBuffer + LoadMedia.
 Each case is a synthetic IPL payload that calls one jump-table entry (or spins). The expectations are:
-- slot 02 (unimplemented, spec name CD_BASE): stub reached, X == 2, pc == stub, marker NOT written (no return)
-- boundary: the last unimplemented slot below the first implemented slot (derived from src/overrides): same rule
+- primary stub case: the last unimplemented slot below the first implemented
+  slot (derived from src/overrides): stub reached, X == slot, pc == stub,
+  marker NOT written (no return)
+- slot 02 (CD_BASE) is now implemented (linked DEV override): returns, marker written
 - boundary: the first implemented slot: the stub is NOT reached
 - spin (no halt label): BUDGET, never API_UNIMPLEMENTED
 No case is a success claim for an API. A PASS here means the expected classification was observed.
@@ -94,18 +96,18 @@ def main():
     unimpl = unimplemented_slots()
     first_impl = min(implemented)
     below = first_impl - 1
-    if 0x02 not in unimpl or below not in unimpl or first_impl not in implemented:
+    if 0x02 not in implemented or below not in unimpl or first_impl not in implemented:
         raise SystemExit("FAIL: ledger boundary derivation does not match src/overrides")
     probe = compile_probe(out, "geargrafx_cdread_probe.cpp", "geargrafx-api-unimplemented-probe")
 
     cases = [
-        ("slot02_unimplemented_stub", ("API_ENTRY", entry_of(0x02)), 0x02, "api", 20_000_000),
-        ("boundary_last_unimplemented_below_first_impl", ("API_ENTRY", entry_of(below)), below, "api", 20_000_000),
+        ("primary_unimplemented_stub", ("API_ENTRY", entry_of(below)), below, "api", 20_000_000),
         ("boundary_first_implemented_no_stub", ("API_ENTRY", entry_of(first_impl)), first_impl, "impl", 20_000_000),
+        ("slot02_implemented_returns", ("API_ENTRY", entry_of(0x02)), 0x02, "impl", 20_000_000),
         ("budget_spin_not_misread", ("SPIN", None), None, "budget", 6_000_000),
     ]
     if args.mutation != "none":
-        # mutants run only the slot-02 case: each one must make that case FAIL
+        # mutants run only the primary stub case: each one must make that case FAIL
         cases = [cases[0]]
     results, failures = {}, []
     with tempfile.TemporaryDirectory(prefix="pce-api-unimpl-") as tmp:
@@ -114,8 +116,8 @@ def main():
             defines = ["-DSPIN"] if kind == "SPIN" else ["-DAPI_ENTRY=$%04X" % value]
             if args.mutation == "mark_before" and kind == "API_ENTRY":
                 defines.append("-DMARK_BEFORE")  # marker written BEFORE the call: the marker check must catch it
-            if args.mutation == "expect_wrong_slot" and name == "slot02_unimplemented_stub":
-                slot = 0x03  # a deliberately wrong expectation: the slot check must fail
+            if args.mutation == "expect_wrong_slot" and name == "primary_unimplemented_stub":
+                slot = below + 1  # a deliberately wrong expectation: the slot check must fail
             code, halt = build_payload(tmp, name + args.mutation, defines)
             runs = run_case(probe, bios, stub, tmp, name + args.mutation, code, halt, budget,
                             with_label=(args.mutation != "no_label"))
@@ -148,7 +150,7 @@ def main():
             "mark_before": lambda v: v["marker_written"] and v["state"] == API_UNIMPLEMENTED_HALT,
             "no_label": lambda v: v["state"] == BUDGET,
         }[args.mutation]
-        verdicts = results["slot02_unimplemented_stub"]
+        verdicts = results["primary_unimplemented_stub"]
         if not failures or not all(signature(v) for v in verdicts):
             raise SystemExit(f"MUTATION NOT DETECTED as expected ({args.mutation}): {failures[:1]}")
         print(f"MUTATION_DETECTED {args.mutation}: expected signature observed in cold and warm")
