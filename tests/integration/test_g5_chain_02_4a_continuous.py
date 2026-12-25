@@ -162,20 +162,24 @@ class Chain02To4aContinuous(unittest.TestCase):
             self.assertIs(r.get("ret_truncated"), False)
             bufs[r["cycle"]] = bytes.fromhex(r["buffer_hex"])
         self.assertEqual(bufs["cold"][:2048], bufs["warm"][:2048])
-        return bufs["cold"]
+        return bufs
 
     def test_continuous_02_then_4a_then_1d_trap(self):
         rec, res_base = self._run("exp", self.rom, self.labels)
-        buf = self._trap_buffers(rec, self.labels, 0x1D)
-        self.assertEqual(buf[res_base + 0], 0xA1, "$02 did not return in this run")
-        self.assertEqual(buf[res_base + 1], 0xA2, "$4A did not return after $02 in this run")
-        self.assertEqual(buf[res_base + 2], 0x00, "$1D unexpectedly returned")
+        bufs = self._trap_buffers(rec, self.labels, 0x1D)
+        for cycle in ("cold", "warm"):
+            buf = bufs[cycle]
+            self.assertEqual(buf[res_base + 0], 0xA1, f"$02 did not return ({cycle})")
+            self.assertEqual(buf[res_base + 1], 0xA2, f"$4A did not return after $02 ({cycle})")
+            self.assertEqual(buf[res_base + 2], 0x00, f"$1D unexpectedly returned ({cycle})")
 
     def test_stub_control_traps_at_4a(self):
         rec, res_base = self._run("stub", self.rom_stub, self.labels_stub)
-        buf = self._trap_buffers(rec, self.labels_stub, 0x4A)
-        self.assertEqual(buf[res_base + 0], 0xA1, "$02 did not return in control run")
-        self.assertEqual(buf[res_base + 1], 0x00, "$4A stub unexpectedly returned")
+        bufs = self._trap_buffers(rec, self.labels_stub, 0x4A)
+        for cycle in ("cold", "warm"):
+            buf = bufs[cycle]
+            self.assertEqual(buf[res_base + 0], 0xA1, f"$02 did not return ({cycle})")
+            self.assertEqual(buf[res_base + 1], 0x00, f"$4A stub unexpectedly returned ({cycle})")
 
 
 if __name__ == "__main__":
