@@ -46,9 +46,14 @@ DISPATCHER_ENTRY_MIN = 0x07
 BODY_ENTRY_MIN = 0x01
 CALLER_SP_MIN = 0x09
 DISPATCHER_SIZE = 62
-# Real bank0 cost of wiring $47: the full 62-byte body/dispatcher. The 5-byte
-# fallback stub is NOT credited: the Owner-approved budget covers the real cost.
-NORMAL_BANK0_COST = DISPATCHER_SIZE
+# Real bank0 cost of wiring $47 if it were linked: the full 62-byte
+# body/dispatcher. Owner decision O-02 B (PR #1340 comment 8060196132,
+# Round 67): the 62 B figure was a future-API reservation standard, not a
+# runtime safety limit; for PR #1340 the approved minimum headroom is the
+# measured 14 B (actual now 18 B after the BIT signature shrink). The
+# reservation itself is tracked for recovery in Issue #1192.
+NORMAL_BANK0_COST = 14
+APPROVED_MIN_HEADROOM = NORMAL_BANK0_COST
 
 # Decoded instruction sequence of the prepared body linked at $C000. This is a
 # project-own regression pin, NOT an ABI: it catches same-length substitutions
@@ -322,10 +327,10 @@ class TestCapacityBudget(unittest.TestCase):
             _start, end = _overrides_extent(dbg)
             headroom = 0xE800 - end
             self.assertGreaterEqual(headroom, 0)
-            # The $42 migration released capacity, so the old "headroom is
-            # smaller than a dispatcher" tripwire no longer holds. $47 stays
-            # undeclared: unblocking it is an owner decision outside this lane.
-            self.assertGreaterEqual(headroom, DISPATCHER_SIZE)
+            # O-02 B (PR #1340 comment 8060196132): experimental profile
+            # shares the PR #1340 OVERRIDES set; approved minimum is 14 B.
+            # $47 stays undeclared: linking it is a separate owner decision.
+            self.assertGreaterEqual(headroom, APPROVED_MIN_HEADROOM)
             ledger = json.loads((ROOT / "spec" / "multibank_map.json").read_text())
             self.assertNotIn("47", ledger["slots"])
 
@@ -345,12 +350,12 @@ class TestCapacityBudget(unittest.TestCase):
             headroom = 0xE800 - end
             # $E800 overlay floor: the linked OVERRIDES extent may never cross it.
             self.assertGreaterEqual(headroom, 0)
-            # Owner-approved capacity: the measured normal DEV headroom must hold
-            # the real 62 B body/dispatcher, not the historical 57 B net lower
-            # bound. $47 stays unlinked here; this is the budget tripwire only.
+            # O-02 B approved minimum (14 B, comment 8060196132): physical
+            # $47 cost remains DISPATCHER_SIZE=62 B if ever linked; the
+            # reserve shortfall itself is tracked in Issue #1192.
             self.assertGreaterEqual(headroom, NORMAL_BANK0_COST,
-                                    "normal DEV bank0 headroom is below the real "
-                                    "$47 body/dispatcher cost")
+                                    "normal DEV bank0 headroom is below the "
+                                    "O-02 approved 14 B minimum")
             ledger = json.loads((ROOT / "spec" / "multibank_map_dev.json").read_text())
             self.assertNotIn("47", ledger["slots"])
 
