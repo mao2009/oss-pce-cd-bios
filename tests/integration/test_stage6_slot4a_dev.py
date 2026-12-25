@@ -2,10 +2,10 @@
 
 Synthetic media only. The normal DEV ROM links src/overrides/slot_4A.s in
 OVERRIDES; $E0DE now returns the DEV contract (A=$68, X=$83, P=$00, Y
-preserved, SP/MPR balanced) instead of trapping. This test runs the entry
-TWICE with different entry A/X/Y/P (T=0, I=1; second C=0 vs first C=1),
-records A/X/Y/P/SP/MPR1 after each, asserts the contract cold+warm, plus a
-third immediate call for repeatability.
+preserved, SP/MPR balanced) instead of trapping. This test calls the entry
+THREE times with distinct entry A/X/Y/P (T=0, I=1; C=1, C=0, V|D|I), snapshots
+the exact entry registers/flags immediately before each JSR, records
+A/X/Y/P/SP/MPR1 after each call, and asserts the contract cold+warm.
 """
 
 import sys
@@ -23,24 +23,46 @@ import geargrafx_1274_boot_transition as t
 RES = 0x2F00
 
 
+PRE_OFFSETS = (27, 31, 35)  # pre-call A/X/Y/P snapshots for calls 1/2/3
+P_MASK = 0xCF               # PHP pushes B=1 and the core pushes T=0
+
+
 def build_payload() -> bytes:
     code = bytearray()
 
     def emit(*bs):
         code.extend(bs)
 
-    # First call entry
+    def word(addr):
+        return addr & 0xFF, addr >> 8
+
+    def emit_pre_call_snapshot(off):
+        """Record exact entry A/X/Y/P immediately before JSR, then restore them.
+
+        STA/STX/STY leave flags untouched; PHP pushes a copy of P at $2101,X
+        after TSX (this pinned core hardwires STACK_ADDR=$2100); LDX/LDY/LDA
+        absolute + PLP restore entry P exactly and pop the copy so SP at JSR
+        matches the pre-snapshot SP.
+        """
+        emit(0x8D, *word(RES + off))         # STA preA
+        emit(0x8E, *word(RES + off + 1))     # STX preX
+        emit(0x8C, *word(RES + off + 2))     # STY preY
+        emit(0x08, 0xBA, 0xBD, 0x01, 0x21)   # PHP; TSX; LDA $2101,X (stack P copy)
+        emit(0x8D, *word(RES + off + 3))     # STA preP
+        emit(0xAE, *word(RES + off + 1))     # LDX preX
+        emit(0xAC, *word(RES + off + 2))     # LDY preY
+        emit(0xAD, *word(RES + off))         # LDA preA
+        emit(0x28)                           # PLP -> exact entry P
+
+    # First call: entry A=$11 X=$22 Y=$33 P=$05 (I=1, C=1), MPR1=$F8, SP=$FF.
+    # Setup (SEI, MPR, SP) precedes the final entry state (PHA/PLP of POPEN).
     emit(0x78)  # SEI
-    emit(0xD8)  # CLD
-    emit(0x38)  # SEC
-    emit(0xA2, 0x22)  # LDX #$22
-    emit(0xA0, 0x33)  # LDY #$33
-    emit(0xA9, 0x05)  # LDA #POPEN (I=1,C=1)
-    emit(0x48)  # PHA
-    emit(0xA9, 0x11)  # LDA #AONE
-    emit(0x28)  # PLP -> entry P (A stays #AONE)
     emit(0xA9, 0xF8, 0x53, 0x02)  # LDA #$F8; TAM #$02 (MPR1=work RAM)
     emit(0xA2, 0xFF, 0x9A)  # LDX #$FF; TXS
+    emit(0xA9, 0x05, 0x48)  # LDA #POPEN (I=1,C=1); PHA
+    emit(0xA2, 0x22, 0xA0, 0x33, 0xA9, 0x11)  # LDX #$22; LDY #$33; LDA #AONE
+    emit(0x28)  # PLP -> exact entry P (A stays #AONE)
+    emit_pre_call_snapshot(PRE_OFFSETS[0])
     emit(0x20, 0xDE, 0xE0)  # JSR $E0DE
     # record first
     emit(0x8D, RES & 0xFF, RES >> 8)  # STA res+0
@@ -53,18 +75,14 @@ def build_payload() -> bytes:
     emit(0x43, 0x02)  # TMA #$02
     emit(0x8D, (RES + 5) & 0xFF, (RES + 5) >> 8)
 
-    # Second call entry (C=0)
+    # Second call: entry A=$22 X=$44 Y=$55 P=$04 (I=1, C=0).
     emit(0x78)  # SEI
-    emit(0xD8)  # CLD
-    emit(0x18)  # CLC
-    emit(0xA2, 0x44)  # LDX
-    emit(0xA0, 0x55)  # LDY
-    emit(0xA9, 0x04)  # POPEN I=1 C=0
-    emit(0x48)
-    emit(0xA9, 0x22)  # A
-    emit(0x28)  # PLP
     emit(0xA9, 0xF8, 0x53, 0x02)
     emit(0xA2, 0xFF, 0x9A)
+    emit(0xA9, 0x04, 0x48)  # LDA #POPEN (I=1,C=0); PHA
+    emit(0xA2, 0x44, 0xA0, 0x55, 0xA9, 0x22)  # LDX; LDY; LDA #ATWO
+    emit(0x28)  # PLP
+    emit_pre_call_snapshot(PRE_OFFSETS[1])
     emit(0x20, 0xDE, 0xE0)
     emit(0x8D, (RES + 6) & 0xFF, (RES + 6) >> 8)
     emit(0x8E, (RES + 7) & 0xFF, (RES + 7) >> 8)
@@ -75,25 +93,23 @@ def build_payload() -> bytes:
     emit(0x43, 0x02)
     emit(0x8D, (RES + 11) & 0xFF, (RES + 11) >> 8)
 
-    # Third call: entry P has V|D|I set (T=0 precondition kept), distinct
-    # A/X/Y, and sentinel MPR0/2/4/5/6 values the body must not disturb.
+    # Third call: entry A=$77 X=$66 Y=$99 P=$4C (V|D|I, T=0 precondition kept),
+    # with sentinel MPR0/2/4/5/6 values the body must not disturb.
     # Records pre-call MPR3 at +26 and all MPRs after the call at +18..+25.
+    emit(0x78)  # SEI
     emit(0x43, 0x08)  # TMA #$08 (MPR3, payload window)
     emit(0x8D, (RES + 26) & 0xFF, (RES + 26) >> 8)
-    emit(0x78)  # SEI
-    emit(0xA2, 0x66)  # LDX #$66
-    emit(0xA0, 0x99)  # LDY #$99
-    emit(0xA9, 0x4C)  # entry POPEN = V|D|I ($40|$08|$04), T=0
-    emit(0x48)
-    emit(0xA9, 0x77)  # LDA #AThree
-    emit(0x28)  # PLP
     emit(0xA9, 0xF8, 0x53, 0x02)  # MPR1 = $F8
     emit(0xA9, 0xEE, 0x53, 0x01)  # MPR0 = $EE sentinel
     emit(0xA9, 0x82, 0x53, 0x04)  # MPR2 = $82 sentinel
     emit(0xA9, 0x83, 0x53, 0x10)  # MPR4 = $83 sentinel
     emit(0xA9, 0x84, 0x53, 0x20)  # MPR5 = $84 sentinel
     emit(0xA9, 0x85, 0x53, 0x40)  # MPR6 = $85 sentinel
-    emit(0xA2, 0xFF, 0x9A)
+    emit(0xA2, 0xFF, 0x9A)  # LDX #$FF; TXS
+    emit(0xA9, 0x4C, 0x48)  # LDA #POPEN (V|D|I); PHA
+    emit(0xA2, 0x66, 0xA0, 0x99, 0xA9, 0x77)  # LDX; LDY; LDA #ATHREE
+    emit(0x28)  # PLP
+    emit_pre_call_snapshot(PRE_OFFSETS[2])
     emit(0x20, 0xDE, 0xE0)
     emit(0x8D, (RES + 12) & 0xFF, (RES + 12) >> 8)
     emit(0x8E, (RES + 13) & 0xFF, (RES + 13) >> 8)
@@ -151,7 +167,15 @@ class Stage6Slot4aDev(unittest.TestCase):
             self.assertEqual(run["pc"], halt, run)
             buf = bytes.fromhex(run["buffer_hex"])
             at = RES - t.BUFFER_BASE
-            chunk = buf[at:at + 27]
+            chunk = buf[at:at + 39]
+            # Exact entry state immediately before each JSR (proves the setup
+            # order did not clobber intended A/X/Y/P).
+            entries = ((0x11, 0x22, 0x33, 0x05),
+                       (0x22, 0x44, 0x55, 0x04),
+                       (0x77, 0x66, 0x99, 0x4C))
+            for off, want in zip(PRE_OFFSETS, entries):
+                pre_a, pre_x, pre_y, pre_p = chunk[off:off + 4]
+                self.assertEqual((pre_a, pre_x, pre_y, pre_p & P_MASK), want, run)
             # first
             a, x, y, p, sp, mpr1 = chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5]
             self.assertEqual((a, x), (0x68, 0x83), run)

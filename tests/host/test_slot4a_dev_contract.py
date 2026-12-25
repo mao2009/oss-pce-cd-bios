@@ -32,19 +32,6 @@ class Slot4ADevContractHostTests(unittest.TestCase):
         self.assertIn("api_slot_4A:", text)
 
     def test_exact_instruction_sequence_and_nine_bytes(self):
-        code = [ln.split(";", 1)[0].strip() for ln in self.SRC.read_text(encoding="utf-8").splitlines()]
-        code = [ln for ln in code if ln and not ln.startswith(".") and not ln.endswith(":")]
-        # body instructions only (after label)
-        body = []
-        seen = False
-        for ln in code:
-            if ln == "api_slot_4A:":
-                seen = True
-                continue
-            if seen:
-                body.append(ln.split()[0].lower() if ln.split() else ln)
-        # Normalize: keep full first token including operands? We compare mnemonic+operand text.
-        # Re-extract full instruction lines after label.
         lines = [ln.split(";", 1)[0].strip() for ln in self.SRC.read_text(encoding="utf-8").splitlines()]
         body_lines = []
         seen = False
@@ -63,8 +50,6 @@ class Slot4ADevContractHostTests(unittest.TestCase):
             "lda #$68",
             "rts",
         ])
-        # 9 bytes: clv(1)+clc(1)+cld(1)+cli(1)+ldx#(2)+lda#(2)+rts(1)=9
-        self.assertEqual(1 + 1 + 1 + 1 + 2 + 2 + 1, 9)
 
     def test_g5_classification(self):
         import build_rom
@@ -101,6 +86,8 @@ class Slot4ADevContractHostTests(unittest.TestCase):
         self.assertEqual(table[0], 0x4C)
         target = table[1] | (table[2] << 8)
         self.assertEqual(target, linked)
+        self.assertEqual(rom[linked - 0xE000:linked - 0xE000 + 9],
+                         bytes.fromhex("B8 18 D8 58 A2 83 A9 68 60"))
 
 
 if __name__ == "__main__":
