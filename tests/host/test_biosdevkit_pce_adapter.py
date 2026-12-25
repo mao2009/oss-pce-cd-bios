@@ -464,3 +464,43 @@ class TestCr6301InvalidationFailsClosed(unittest.TestCase):
                         pass
                 else:
                     STAGE6_EVIDENCE_CR62.write_bytes(saved)
+
+
+class TestCr6301AtomicBlockedOverwrite(unittest.TestCase):
+    def test_stale_pass_replaced_even_when_direct_unlink_and_write_denied(self):
+        # R64 review residual: unlink denied AND direct write to the stale
+        # v3 name denied -> atomic temp+replace must still leave BLOCKED.
+        import contextlib
+        import io
+        import tempfile
+        from pathlib import Path as _P
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as td:
+            out = _P(td) / "out"
+            out.mkdir(parents=True)
+            v3p = out / "test-evidence-v3.json"
+            v3p.write_text(json.dumps({"schema_version": 3, "result": "PASS"}))
+            (out / "MANIFEST.sha256").write_text("stale\n")
+            real_unlink = _P.unlink
+            real_write_text = _P.write_text
+
+            def denying_unlink(self_p, *a, **k):
+                if self_p.name == "test-evidence-v3.json":
+                    raise PermissionError(13, "denied", str(self_p))
+                return real_unlink(self_p, *a, **k)
+
+            def denying_write(self_p, data, *a, **k):
+                if self_p.name == "test-evidence-v3.json":
+                    raise PermissionError(13, "denied", str(self_p))
+                return real_write_text(self_p, data, *a, **k)
+
+            err = io.StringIO()
+            with patch.object(_P, "unlink", denying_unlink), \
+                    patch.object(_P, "write_text", denying_write), \
+                    contextlib.redirect_stderr(err):
+                rc = adapter.main(["--out-dir", str(out),
+                                   "--source-revision", "c" * 40])
+            self.assertEqual(rc, 2)
+            v3 = json.loads(v3p.read_text())
+            self.assertEqual(v3["result"], "BLOCKED")
+            self.assertIn("failed to invalidate stale output", err.getvalue())

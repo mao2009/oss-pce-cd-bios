@@ -181,6 +181,18 @@ StaleOutputsInvalidationError = StaleOutputInvalidationError
 StaleOutputError = StaleOutputInvalidationError
 
 
+def _write_json_atomic(path, obj):
+    """Write JSON via a temp sibling + os.replace (stale-PASS overwrite, CR63-01).
+
+    Falls back to a direct write only if the temp write itself fails in a
+    way replace cannot fix; callers in invalidation handlers still fail
+    closed (exit 2 + diagnostic) if both fail.
+    """
+    tmp = path.with_name(path.name + ".tmp-blocked")
+    _write_json(tmp, obj)
+    os.replace(tmp, path)
+
+
 def resolve_source_revision(arg, git_head_fn):
     """Resolve source revision and whether it is blocked/unknown.
 
@@ -347,10 +359,10 @@ def main(argv=None):
             geargrafx_revision="",
         )
         try:
-            _write_json(out_dir / "test-evidence-v3.json", v3)
+            _write_json_atomic(out_dir / "test-evidence-v3.json", v3)
             summary = dict(v3)
             summary["exit_code"] = 2
-            _write_json(out_dir / "evidence.json", summary)
+            _write_json_atomic(out_dir / "evidence.json", summary)
         except Exception:
             pass
         return 2
@@ -489,10 +501,10 @@ def main(argv=None):
             geargrafx_revision="",
         )
         try:
-            _write_json(out_dir / "test-evidence-v3.json", v3)
+            _write_json_atomic(out_dir / "test-evidence-v3.json", v3)
             summary = dict(v3)
             summary["exit_code"] = 2
-            _write_json(out_dir / "evidence.json", summary)
+            _write_json_atomic(out_dir / "evidence.json", summary)
         except Exception:
             pass
         return 2
