@@ -955,12 +955,7 @@
         {
           "mask": "0x40",
           "value": "restore",
-          "reason": "caller MPR6 saved by TMA #$40 and restored on the success/error paths before return"
-        },
-        {
-          "mask": "0x40",
-          "value": "restore",
-          "reason": "caller MPR6 restored on the bank-absent (signature mismatch) path"
+          "reason": "caller MPR6 saved in X (TMA #$40 / TAX) and restored on shared restore path (success/error/bank-absent) before return"
         }
       ],
       "transfers": []
