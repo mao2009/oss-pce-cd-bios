@@ -75,17 +75,24 @@ def build_payload() -> bytes:
     emit(0x43, 0x02)
     emit(0x8D, (RES + 11) & 0xFF, (RES + 11) >> 8)
 
-    # Third call (repeatability) repeat first entry values
-    emit(0x78)
-    emit(0xD8)
-    emit(0x38)
-    emit(0xA2, 0x22)
-    emit(0xA0, 0x33)
-    emit(0xA9, 0x05)
+    # Third call: entry P has V|D|I set (T=0 precondition kept), distinct
+    # A/X/Y, and sentinel MPR0/2/4/5/6 values the body must not disturb.
+    # Records pre-call MPR3 at +26 and all MPRs after the call at +18..+25.
+    emit(0x43, 0x08)  # TMA #$08 (MPR3, payload window)
+    emit(0x8D, (RES + 26) & 0xFF, (RES + 26) >> 8)
+    emit(0x78)  # SEI
+    emit(0xA2, 0x66)  # LDX #$66
+    emit(0xA0, 0x99)  # LDY #$99
+    emit(0xA9, 0x4C)  # entry POPEN = V|D|I ($40|$08|$04), T=0
     emit(0x48)
-    emit(0xA9, 0x11)
+    emit(0xA9, 0x77)  # LDA #AThree
     emit(0x28)  # PLP
-    emit(0xA9, 0xF8, 0x53, 0x02)
+    emit(0xA9, 0xF8, 0x53, 0x02)  # MPR1 = $F8
+    emit(0xA9, 0xEE, 0x53, 0x01)  # MPR0 = $EE sentinel
+    emit(0xA9, 0x82, 0x53, 0x04)  # MPR2 = $82 sentinel
+    emit(0xA9, 0x83, 0x53, 0x10)  # MPR4 = $83 sentinel
+    emit(0xA9, 0x84, 0x53, 0x20)  # MPR5 = $84 sentinel
+    emit(0xA9, 0x85, 0x53, 0x40)  # MPR6 = $85 sentinel
     emit(0xA2, 0xFF, 0x9A)
     emit(0x20, 0xDE, 0xE0)
     emit(0x8D, (RES + 12) & 0xFF, (RES + 12) >> 8)
@@ -94,8 +101,9 @@ def build_payload() -> bytes:
     emit(0x08, 0x68)
     emit(0x8D, (RES + 15) & 0xFF, (RES + 15) >> 8)
     emit(0xBA, 0x8A, 0x8D, (RES + 16) & 0xFF, (RES + 16) >> 8)
-    emit(0x43, 0x02)
-    emit(0x8D, (RES + 17) & 0xFF, (RES + 17) >> 8)
+    for i, mask in enumerate((0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80)):
+        emit(0x43, mask)  # TMA MPRi
+        emit(0x8D, (RES + 18 + i) & 0xFF, (RES + 18 + i) >> 8)
 
     # halt
     halt_pos = len(code)
@@ -143,7 +151,7 @@ class Stage6Slot4aDev(unittest.TestCase):
             self.assertEqual(run["pc"], halt, run)
             buf = bytes.fromhex(run["buffer_hex"])
             at = RES - t.BUFFER_BASE
-            chunk = buf[at:at + 18]
+            chunk = buf[at:at + 27]
             # first
             a, x, y, p, sp, mpr1 = chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5]
             self.assertEqual((a, x), (0x68, 0x83), run)
@@ -156,12 +164,20 @@ class Stage6Slot4aDev(unittest.TestCase):
             self.assertEqual(p2 & ~0x10, 0x00, run)
             self.assertEqual(y2, 0x55, run)
             self.assertEqual(mpr12, 0xF8, run)
-            # third
-            a3, x3, y3, p3, sp3, mpr13 = chunk[12], chunk[13], chunk[14], chunk[15], chunk[16], chunk[17]
+            # third (entry V|D|I set: CLV/CLD must clear them in the exit P)
+            a3, x3, y3, p3, sp3 = chunk[12], chunk[13], chunk[14], chunk[15], chunk[16]
             self.assertEqual((a3, x3), (0x68, 0x83), run)
             self.assertEqual(p3 & ~0x10, 0x00, run)
-            self.assertEqual(y3, 0x33, run)
-            self.assertEqual(mpr13, 0xF8, run)
+            self.assertEqual(y3, 0x99, run)
+            mprs_after = chunk[18:26]
+            self.assertEqual(mprs_after[0], 0xEE, run)  # MPR0 sentinel
+            self.assertEqual(mprs_after[1], 0xF8, run)  # MPR1
+            self.assertEqual(mprs_after[2], 0x82, run)  # MPR2 sentinel
+            self.assertEqual(mprs_after[3], chunk[26], run)  # MPR3 unchanged
+            self.assertEqual(mprs_after[4], 0x83, run)  # MPR4 sentinel
+            self.assertEqual(mprs_after[5], 0x84, run)  # MPR5 sentinel
+            self.assertEqual(mprs_after[6], 0x85, run)  # MPR6 sentinel
+            self.assertEqual(mprs_after[7], 0x00, run)  # MPR7 (bank0) unchanged
             # SP balanced (all same pre value FF)
             self.assertEqual(sp, 0xFF, run)
             self.assertEqual(sp2, 0xFF, run)

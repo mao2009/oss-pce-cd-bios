@@ -16,7 +16,8 @@
 ;        - MPR1=$F8 with the stack in work RAM (the JSR push itself requires
 ;          it; no in-body check can be safe);
 ;        - T=0 (immediates are T-sensitive; genuine entries had T=0).
-; Out: A=$68, X=$83, P=$00 (all flags incl. I,T cleared), Y preserved (body
+; Out: A=$68, X=$83, P=$00 (N,V,D,I,Z,C cleared; T is NOT cleared by this
+;      body -- T=0 is a caller precondition and T stays as entered), Y preserved (body
 ;      never touches Y), SP balanced, MPR0-7 unchanged, no memory/MMIO side
 ;      effects (no pushes at all in body).
 ; G5 exclusion rationale: $4A is moved from G5_REQUIRED_API_SLOTS to

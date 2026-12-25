@@ -31,12 +31,12 @@
 |---|---|
 | In | A/X/Y/P not read (varied entries, constant outputs) |
 | Preconditions (caller obligations) | MPR1=$F8 with stack in work RAM; T=0 |
-| Out | A=$68, X=$83, P=$00 (all flags incl. I,T cleared) |
+| Out | A=$68, X=$83, P=$00 (N,V,D,I,Z,C cleared; T not cleared by the body -- T=0 entry precondition, exit T equals entry T) |
 | Preserved | Y, SP, MPR0-7 |
 | Clobbered | A, X, flags (P) |
 | Stack | balanced; no pushes in body |
 | MPR | unchanged |
-| Flags/T | P=$00 (T cleared); T=0 precondition |
+| Flags/T | P=$00 under the T=0 precondition; the body has no T-clearing instruction |
 | Side effects | none (no memory/MMIO writes) |
 | Errors | none defined beyond preconditions (out of contract if violated) |
 
