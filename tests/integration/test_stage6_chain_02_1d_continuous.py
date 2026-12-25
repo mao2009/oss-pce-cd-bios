@@ -85,13 +85,15 @@ def _buffer(run) -> bytes:
     return buf[at:at + 28]
 
 
-@unittest.skipUnless((ROOT / "build" / "debug" / "bios-dev" / "dev-only-not-compatible-syscard3.pce").is_file(),
-                     "run make dev-rom first")
+@unittest.skipUnless(True, "rom built on demand")
 class Stage6Chain02To1dContinuous(unittest.TestCase):
     def test_continuous_02_1d_then_control(self):
         code = build_payload()
         halt = 0x3000 + len(code) - 4  # first bra self (main halt)
         dev = ROOT / "build" / "debug" / "bios-dev"
+        if not (dev / "dev-only-not-compatible-syscard3.pce").is_file():
+            import build_rom as _br
+            _br.build(dev, mode="debug", root=ROOT)
         rom_bytes = (dev / "dev-only-not-compatible-syscard3.pce").read_bytes()
         symbols = t.parse_needed_labels(dev / "dev.lbl", T.NEEDED + ("api_unimplemented",))
         out = ROOT / "build" / "debug" / "stage6-chain-02-1d"
