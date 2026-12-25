@@ -57,8 +57,16 @@ def build_dev_bram_image(entries=(), *, magic=DEV_MAGIC, terminate=True,
             raise ValueError("entries exceed DEV BRAM image")
         img[off:off + ENTRY_BYTES] = e
         off += ENTRY_BYTES
+    if not terminate:
+        # No terminator: fill the rest with nonzero bytes (CR64-05).
+        for i in range(off, BRAM_BYTES):
+            img[i] = 0xFF
     if corrupt_truncate_last:
-        img[off - ENTRY_BYTES + corrupt_truncate_last:off] = b"\x00" * corrupt_truncate_last
+        if not (0 < corrupt_truncate_last <= ENTRY_BYTES):
+            raise ValueError("corrupt_truncate_last must be within one entry")
+        start = off - ENTRY_BYTES + corrupt_truncate_last
+        img[start:off] = b"\x00" * corrupt_truncate_last
+        assert len(img) == BRAM_BYTES
     return bytes(img)
 
 
@@ -67,13 +75,14 @@ def enumerate_dev_bram(image: bytes, buf_addr: int):
 
     Returns (error_code, entries) where entries is a list of
     (name_bytes_without_nul, size) on success, else (error, []). The
-    buffer end rule mirrors src/dev_bm_files.s: buf+needed <= $4000 and
-    buf in [$2000, $3FFF]. This mirrors the asm DEV contract for host
+    buffer range mirrors the asm (CR64-02): start >= $2200
+    (clear of $2000-$20FF param/scratch and $2100-$21FF stack),
+    end <= $3F60 (clear of TOC state at $3F60). This mirrors the asm DEV contract for host
     tests; it is not genuine ABI evidence.
     """
     if len(image) != BRAM_BYTES:
         return ERR_CORRUPT, []
-    if not (0x2000 <= buf_addr <= 0x3FFF):
+    if not (0x2200 <= buf_addr <= 0x3FFF):
         return ERR_BAD_BUF, []
     if image[0:8] != DEV_MAGIC:
         return ERR_BAD_MAGIC, []
@@ -94,7 +103,7 @@ def enumerate_dev_bram(image: bytes, buf_addr: int):
         entries.append((bytes(name_field[:nul]), size))
         off += ENTRY_BYTES
     needed = len(entries) * ENTRY_BYTES
-    if buf_addr + needed > 0x4000:
+    if buf_addr + needed > 0x3F60:
         return ERR_BAD_BUF, []
     return ERR_NONE, entries
 

@@ -61,24 +61,34 @@ class TestEnumerateDevBram(unittest.TestCase):
 
     def test_buffer_capacity_end_bound(self):
         img = fx.build_dev_bram_image([(b"F%d" % i, 1) for i in range(10)])
-        # 10*14=140 bytes; $3F80+140 > $4000 -> error 3; $3F00 ok
+        # 10*14=140 bytes; end bound is $3F60 (CR64-02): $3F80 bad, $3E00 ok
         err, _ = fx.enumerate_dev_bram(img, 0x3F80)
         self.assertEqual(err, fx.ERR_BAD_BUF)
-        err, entries = fx.enumerate_dev_bram(img, 0x3F00)
+        err, entries = fx.enumerate_dev_bram(img, 0x3E00)
         self.assertEqual(err, fx.ERR_NONE)
         self.assertEqual(len(entries), 10)
 
     def test_exact_end_ok(self):
         img = fx.build_dev_bram_image([(b"A", 1)] * 1)
-        err, _ = fx.enumerate_dev_bram(img, 0x4000 - 14)
+        err, _ = fx.enumerate_dev_bram(img, 0x3F60 - 14)
         self.assertEqual(err, fx.ERR_NONE)
+        err, _ = fx.enumerate_dev_bram(img, 0x3F60 - 14 + 1)
+        self.assertEqual(err, fx.ERR_BAD_BUF)
+
+    def test_buffer_range_excludes_scratch_stack_and_toc(self):
+        img = fx.build_dev_bram_image([(b"A", 1)])
+        for bad in (0x2000, 0x20FA, 0x2100, 0x21FF, 0x3F60):
+            err, _ = fx.enumerate_dev_bram(img, bad)
+            self.assertEqual(err, fx.ERR_BAD_BUF, hex(bad))
+        for good in (0x2200, 0x3400):
+            err, _ = fx.enumerate_dev_bram(img, good)
+            self.assertEqual(err, fx.ERR_NONE, hex(good))
 
     def test_unterminated_directory_is_corrupt(self):
         img = fx.build_dev_bram_image([(b"A", 1)], terminate=False)
-        # fill rest with nonzero names-start bytes so no terminator appears
-        img = img[:8] + b"B" * (2048 - 8)
         err, entries = fx.enumerate_dev_bram(img, 0x3400)
         self.assertEqual(err, fx.ERR_CORRUPT)
+        self.assertEqual(len(img), 2048)
 
     def test_name_without_nul_is_corrupt(self):
         img = bytearray(fx.build_dev_bram_image())
@@ -103,7 +113,7 @@ class TestEnumerateDevBram(unittest.TestCase):
             off += 14
         # off now at last full entry start <= 2026... force a straddle:
         img[off:off + 8] = b"LAST\x00\x00\x00\x00"
-        err, _ = fx.enumerate_dev_bram(bytes(img), 0x2000)
+        err, _ = fx.enumerate_dev_bram(bytes(img), 0x3400)
         self.assertEqual(err, fx.ERR_CORRUPT)
 
     def test_wrong_image_size(self):

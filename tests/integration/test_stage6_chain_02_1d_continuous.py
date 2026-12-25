@@ -47,12 +47,12 @@ def build_payload() -> bytes:
     emit(0xA9, 0xA1, 0x8D, 0x80, 0x2F)
     # stage fixture: save P + MPR4, map $F7, write bytes, restore
     emit(0x08)                # php
-    emit(0x9C, 0x10)          # tma #$10
+    emit(0x43, 0x10)  # tma #$10          # tma #$10
     emit(0x48)                # pha (save MPR4)
-    emit(0xA9, 0xF7, 0x92, 0x10)   # lda #$F7; tam #$10
+    emit(0xA9, 0xF7, 0x53, 0x10)  # lda #$F7; tam #$10   # lda #$F7; tam #$10
     for i, b in enumerate(fixture):
-        emit(0xA9, b, 0x8D, (0x2000 + i) & 0xFF, (0x2000 + i) >> 8)
-    emit(0x68, 0x92, 0x10)    # pla; tam #$10 (restore MPR4)
+        emit(0xA9, b, 0x8D, (0x8000 + i) & 0xFF, (0x8000 + i) >> 8)  # BRAM window via MPR4=$F7 (CR64-01)
+    emit(0x68, 0x53, 0x10)  # pla; tam #$10    # pla; tam #$10 (restore MPR4)
     emit(0x28)                # plp
     # JSR $E057 (BM_FILES DEV) with buffer $3400 via $20FA/$20FB
     emit(0xA9, 0x00, 0x8D, 0xFA, 0x20)

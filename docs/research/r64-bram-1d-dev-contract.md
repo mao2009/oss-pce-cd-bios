@@ -30,21 +30,29 @@ Implemented in `src/overrides/slot_1D.s` (bank0 wrapper) +
 Fixture/reference model: `tools/bm_files_dev_fixture.py`.
 
 - Entry: JSR $E057. Inputs: buffer pointer lo/hi in $20FA/$20FB
-  (caller-set before JSR, same parameter-area convention as $03), buffer
-  must be $2000-$3FFF under MPR1. Preconditions: T=0, valid stack in work RAM.
+  (caller-set before JSR, same parameter-area convention as $03).
+  CR64-01 fix: BRAM is read through MPR4=$F7 at its $8000-$87FF window
+  (MPR4 window), never through $2000 (MPR1 Work RAM). CR64-02 fix:
+  buffer must satisfy start >= $2200 and end <= $3F60 (clear of the
+  $2000-$20FF parameter/scratch page, $2100-$21FF stack page, CD state
+  $2400s and TOC state $3F60+); violations fail before any copy.
+  Preconditions: T=0, valid stack in work RAM. CR64-03: body CLDs after
+  saving caller P; PLP restores D (and I) on every exit.
 - DEV image (2048 B): magic `48 55 42 4D 00 A0 10 80` at $0000 (chosen to
   match Geargrafx-initialized images for the synthetic harness; not a
   genuine-format claim), then 14-byte entries: 12-byte NUL-padded name
   (first byte $00 terminates) + u16-LE size.
 - Two passes: validate everything (buffer range, magic, bounds, name
-  NUL, output capacity vs $4000 end) writing nothing; then copy entries
-  verbatim to the caller buffer. Read-only: no BRAM/MMIO writes, no
-  IFU lock/unlock (genuine lock behavior UNKNOWN; DEV choice documented
-  in slot_1D.s).
-- Results: success A=0 (count in zp $1D), C=0; failure A=1 (bad magic) /
+  NUL, output capacity) writing nothing; then copy entries verbatim to
+  the caller buffer. Read-only: no BRAM/MMIO writes, no IFU lock/unlock
+  (genuine lock behavior UNKNOWN; DEV choice documented in slot_1D.s).
+- Results (CR64-04 unified PUBLIC contract, wrapper output): success
+  A=entry count, C=0, N/Z from count; failure A=1 (bad magic) /
   2 (corrupt directory) / 3 (bad buffer or capacity), C=1; bank absent
-  A=9, C=1. X/Y/P/MPR4/SP restored; zp $F0-$F7 + $20FA/$20FB + $1C/$1D
-  scratch clobbered (documented).
+  A=9, C=1. The bank2 BODY internally exits A=0 + count in zp $1D on
+  success (separated internal contract); the wrapper converts it.
+  X/Y/P/MPR4/SP restored; zp $F0-$F7 + $20FA/$20FB + $1C/$1D scratch
+  clobbered (documented).
 - Ledger: slot 29 `implementation` set, state stays **NOT_READY**,
   ABI status **UNKNOWN**, approval null. ROM pins for the new image are
   part of the pending O-02 re-pin set (not enacted here).
@@ -56,6 +64,13 @@ Fixture/reference model: `tools/bm_files_dev_fixture.py`.
 - Real core (normal DEV ROM, synthetic): Stage-6 entry harness shows
   $1D RETURN (sentinels AB/CD) alongside $02 RETURN / $1E RETURN /
   $4A TRAP — see `docs/stage6-api-entry.md`.
+- CR64-01/02/03 negative controls (Round 65): Work RAM holds a decoy
+  WRONG_RAM directory while BRAM holds BRAM_OK; the fixed body
+  enumerates only BRAM_OK (D=0 and D=1 entries, D restored), and the
+  pre-fix body enumerated WRONG_RAM (RED recorded). See
+  `tests/integration/test_stage6_bm_files_bram_window.py`. Round 64's
+  B2 claim is superseded by this correction: BRAM semantics were NOT
+  verified in Round 64 (the body read Work RAM).
 - NOT_RUN: genuine $1D observation, commercial media, reference BIOS,
   real hardware. Continuous $02→$4A→$1D in one run remains blocked in
   the normal DEV ROM by $4A (Owner O-01); the G5 experimental chain

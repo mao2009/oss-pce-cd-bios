@@ -556,10 +556,11 @@ bm_files_dev_entry:
     tma #$10
     pha
     sei
+    cld                   ; CR64-03: decimal mode off for ADC arithmetic
     lda #$F7
     tam #$10
     lda AB_BUF_HI
-    cmp #$20
+    cmp #$22
     bcs @buf_lo_ok
     jmp @err3
 @buf_lo_ok:
@@ -567,55 +568,55 @@ bm_files_dev_entry:
     bcc @buf_hi_ok
     jmp @err3
 @buf_hi_ok:
-    lda $2000
+    lda $8000
     cmp #$48
     beq @magic1_ok
     jmp @err1
 @magic1_ok:
-    lda $2001
+    lda $8001
     cmp #$55
     beq @magic2_ok
     jmp @err1
 @magic2_ok:
-    lda $2002
+    lda $8002
     cmp #$42
     beq @magic3_ok
     jmp @err1
 @magic3_ok:
-    lda $2003
+    lda $8003
     cmp #$4D
     beq @magic4_ok
     jmp @err1
 @magic4_ok:
-    lda $2004
+    lda $8004
     cmp #$00
     beq @magic5_ok
     jmp @err1
 @magic5_ok:
-    lda $2005
+    lda $8005
     cmp #$A0
     beq @magic6_ok
     jmp @err1
 @magic6_ok:
-    lda $2006
+    lda $8006
     cmp #$10
     beq @magic7_ok
     jmp @err1
 @magic7_ok:
-    lda $2007
+    lda $8007
     cmp #$80
     beq @magic8_ok
     jmp @err1
 @magic8_ok:
     lda #$08
     sta ZP_PTR_LO
-    lda #$20
+    lda #$80
     sta ZP_PTR_HI
     lda #$00
     sta ZP_COUNT
 @pass1:
     lda ZP_PTR_HI
-    cmp #$28
+    cmp #$88
     bcc @bounds_ok
     jmp @err2
 @bounds_ok:
@@ -623,7 +624,7 @@ bm_files_dev_entry:
     lda (ZP_PTR_LO),Y
     beq @pass1_done
     lda ZP_PTR_HI
-    cmp #$27
+    cmp #$87
     bcc @entry_ok
     bne @entry_bad
     lda ZP_PTR_LO
@@ -674,11 +675,12 @@ bm_files_dev_entry:
     lda AB_BUF_HI
     adc ZP_TMP_HI
     sta ZP_TMP_HI
-    cmp #$40
+    cmp #$3F
     bcc @capacity_ok
     bne @cap_bad
     lda ZP_TMP
-    beq @capacity_ok
+    cmp #$61
+    bcc @capacity_ok
 @cap_bad:
     jmp @err3
 @capacity_ok:
@@ -690,7 +692,7 @@ bm_files_dev_entry:
     sta ZP_LEFT
     lda #$08
     sta ZP_PTR_LO
-    lda #$20
+    lda #$80
     sta ZP_PTR_HI
 @pass2:
     lda ZP_LEFT
