@@ -143,6 +143,26 @@ class TestReviewFixesRound62(unittest.TestCase):
             self.assertEqual(v3["reason"], "INPUT_UNAVAILABLE")
 
 
+class TestCr6203Cr6204(unittest.TestCase):
+    def test_trace_labels_aggregate_not_continuous(self):
+        events = adapter.build_trace_events(SYNTHETIC_EVIDENCE, "a" * 64, "b" * 40, "r")
+        start = events[0]["details"]
+        self.assertEqual(start["session_kind"], "aggregate_of_independent_cases")
+        self.assertIs(start["continuous_execution"], False)
+        self.assertEqual(start["case_order"], "slot_sorted_not_chronological")
+
+    def test_v3_distinguishes_expected_pin_from_verified(self):
+        v3 = adapter.build_test_evidence_v3(
+            "PASS", None, rom_sha256="a" * 64, source_revision="b" * 40,
+            run_id="r", biosdevkit_validation="PASS",
+            biosdevkit_binary_sha256="c" * 64, biosdevkit_version="biosdevkit 0.1.0")
+        obs = {o["key"]: o["value"] for o in v3["observations"]}
+        self.assertEqual(obs["biosdevkit_commit_pin"], adapter.BDK_COMMIT_PIN)
+        self.assertEqual(obs["biosdevkit_commit_pin_status"], "EXPECTED_NOT_VERIFIED_BY_BINARY")
+        self.assertEqual(obs["biosdevkit_version"], "biosdevkit 0.1.0")
+        self.assertEqual(obs["biosdevkit_binary_sha256"], "c" * 64)
+
+
 if __name__ == "__main__":
     unittest.main()
 

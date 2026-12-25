@@ -4,8 +4,14 @@ Synthetic media only. DEV ONLY, not a compatible System Card BIOS, not release e
 
 ## Pinned BiosDevKit
 
-- Commit: `52ac191d56d98c51aeadcf45fc6eda27ee4cf0b2`
+- Expected commit pin: `52ac191d56d98c51aeadcf45fc6eda27ee4cf0b2`
 - CLI version: `0.1.0` (required prefix `biosdevkit 0.1.0`)
+- Pin verification status: `EXPECTED_NOT_VERIFIED_BY_BINARY`. The adapter
+  checks the `--version` prefix and records the actual version string and
+  the binary's sha256, but a version string + hash do not prove the binary
+  was built from the pinned commit. Evidence therefore distinguishes the
+  expected pin from measured binary identity and never claims commit
+  correspondence as verified.
 
 ## Usage
 
@@ -31,7 +37,15 @@ Test Evidence v3 requires `schema_version=3,test_id,platform,result,source_revis
 
 ## Session semantics
 
-One `run_id` for all events; monotonic `sequence`; sorted cases by slot. Cold/warm identical asserted by harness.
+One generated `run_id` for all events; monotonic `sequence`; cases sorted
+by slot. This trace **aggregates independent per-slot harness runs**; it is
+not one continuous emulator execution, and slot-sorted order is not a
+chronological execution order. The `session_start` event carries
+`session_kind=aggregate_of_independent_cases`,
+`continuous_execution=false`, and
+`case_order=slot_sorted_not_chronological` so the trace cannot be mistaken
+for continuous-execution proof (e.g. by strict milestone evaluation).
+Cold/warm identical asserted by harness.
 
 ## NOT_RUN gaps
 

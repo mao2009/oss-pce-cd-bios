@@ -82,6 +82,12 @@ def build_trace_events(evidence, rom_sha256, source_revision, run_id):
         "rom_sha256": rom_sha256,
         "source_revision": source_revision,
         "geargrafx_revision": geargrafx_revision,
+        # CR62-04: this trace aggregates independent per-slot harness runs
+        # under one generated run_id; it is NOT one continuous emulator
+        # execution and cases are slot-sorted, not chronological.
+        "session_kind": "aggregate_of_independent_cases",
+        "continuous_execution": False,
+        "case_order": "slot_sorted_not_chronological",
     })
 
     # sort cases by slot int
@@ -221,6 +227,7 @@ def build_test_evidence_v3(
     run_id="",
     biosdevkit_validation="NOT_RUN",
     biosdevkit_binary_sha256="NOT_RUN",
+    biosdevkit_version="NOT_RUN",
     geargrafx_revision="",
     cases=None,
     observations=None,
@@ -237,6 +244,8 @@ def build_test_evidence_v3(
             {"key": "biosdevkit_commit_pin", "value": BDK_COMMIT_PIN},
             {"key": "biosdevkit_validation", "value": str(biosdevkit_validation)},
             {"key": "biosdevkit_binary_sha256", "value": str(biosdevkit_binary_sha256)},
+            {"key": "biosdevkit_version", "value": str(biosdevkit_version)},
+            {"key": "biosdevkit_commit_pin_status", "value": "EXPECTED_NOT_VERIFIED_BY_BINARY"},
             {"key": "geargrafx_revision", "value": str(geargrafx_revision)},
             {"key": "screenshot", "value": "NOT_RUN"},
             {"key": "milestones", "value": "NOT_RUN"},
@@ -374,6 +383,7 @@ def main(argv=None):
 
     # binary validation; PASS is only recorded after validate-trace succeeds (F-002)
     bdk_sha = "NOT_RUN"
+    bdk_version = "NOT_RUN"
     bdk_validation = "NOT_RUN"
     if bdk_selected:
         try:
@@ -385,20 +395,21 @@ def main(argv=None):
                     "FAIL", "INVALID_INPUT",
                     rom_sha256=rom_sha, source_revision=source_revision,
                     run_id=run_id, biosdevkit_validation="FAIL",
-                    biosdevkit_binary_sha256=bdk_sha, geargrafx_revision="",
+                    biosdevkit_binary_sha256=bdk_sha, biosdevkit_version=bdk_version, geargrafx_revision="",
                 )
                 _write_json(out_dir / "test-evidence-v3.json", v3)
                 summary = dict(v3)
                 summary["exit_code"] = 4
                 _write_json(out_dir / "evidence.json", summary)
                 return 4
+            bdk_version = outv.strip().splitlines()[0] if outv.strip() else "NOT_RUN"
             bdk_sha = sha256_file(bdk_path)
         except Exception:
             v3 = _v3(
                 "FAIL", "INVALID_INPUT",
                 rom_sha256=rom_sha, source_revision=source_revision,
                 run_id=run_id, biosdevkit_validation="FAIL",
-                biosdevkit_binary_sha256=bdk_sha, geargrafx_revision="",
+                biosdevkit_binary_sha256=bdk_sha, biosdevkit_version=bdk_version, geargrafx_revision="",
             )
             _write_json(out_dir / "test-evidence-v3.json", v3)
             summary = dict(v3)
@@ -417,14 +428,14 @@ def main(argv=None):
         events = [{
             "schema_version": 1, "sequence": 0, "cpu": CPU, "event": "device_event",
             "registers": {}, "run_id": run_id, "stream_id": STREAM_ID,
-            "details": {"name": "session_start", "rom_sha256": rom_sha, "source_revision": source_revision, "geargrafx_revision": None},
+            "details": {"name": "session_start", "rom_sha256": rom_sha, "source_revision": source_revision, "geargrafx_revision": None, "session_kind": "aggregate_of_independent_cases", "continuous_execution": False, "case_order": "slot_sorted_not_chronological"},
         }]
         (out_dir / "trace.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events), encoding="utf-8")
         v3 = _v3(
             "BLOCKED", "TIMEOUT",
             rom_sha256=rom_sha, source_revision=source_revision,
             run_id=run_id, biosdevkit_validation=bdk_validation,
-            biosdevkit_binary_sha256=bdk_sha, geargrafx_revision="",
+            biosdevkit_binary_sha256=bdk_sha, biosdevkit_version=bdk_version, geargrafx_revision="",
         )
         _write_json(out_dir / "test-evidence-v3.json", v3)
         summary = dict(v3)
@@ -437,7 +448,7 @@ def main(argv=None):
             "FAIL", "INVALID_INPUT",
             rom_sha256=rom_sha, source_revision=source_revision,
             run_id=run_id, biosdevkit_validation=bdk_validation,
-            biosdevkit_binary_sha256=bdk_sha, geargrafx_revision="",
+            biosdevkit_binary_sha256=bdk_sha, biosdevkit_version=bdk_version, geargrafx_revision="",
         )
         _write_json(out_dir / "test-evidence-v3.json", v3)
         summary = dict(v3)
@@ -451,7 +462,7 @@ def main(argv=None):
             "FAIL", "INVALID_INPUT",
             rom_sha256=rom_sha, source_revision=source_revision,
             run_id=run_id, biosdevkit_validation=bdk_validation,
-            biosdevkit_binary_sha256=bdk_sha, geargrafx_revision="",
+            biosdevkit_binary_sha256=bdk_sha, biosdevkit_version=bdk_version, geargrafx_revision="",
         )
         _write_json(out_dir / "test-evidence-v3.json", v3)
         summary = dict(v3)
@@ -466,7 +477,7 @@ def main(argv=None):
             "FAIL", "INVALID_INPUT",
             rom_sha256=rom_sha, source_revision=source_revision,
             run_id=run_id, biosdevkit_validation=bdk_validation,
-            biosdevkit_binary_sha256=bdk_sha, geargrafx_revision="",
+            biosdevkit_binary_sha256=bdk_sha, biosdevkit_version=bdk_version, geargrafx_revision="",
         )
         _write_json(out_dir / "test-evidence-v3.json", v3)
         summary = dict(v3)
@@ -481,7 +492,7 @@ def main(argv=None):
             "FAIL", "MISMATCH",
             rom_sha256=rom_sha, source_revision=source_revision,
             run_id=run_id, biosdevkit_validation=bdk_validation,
-            biosdevkit_binary_sha256=bdk_sha, geargrafx_revision=geargrafx_revision,
+            biosdevkit_binary_sha256=bdk_sha, biosdevkit_version=bdk_version, geargrafx_revision=geargrafx_revision,
             cases=stage6.get("cases"),
         )
         _write_json(out_dir / "test-evidence-v3.json", v3)
@@ -495,7 +506,7 @@ def main(argv=None):
             "FAIL", "INVALID_INPUT",
             rom_sha256=rom_sha, source_revision=source_revision,
             run_id=run_id, biosdevkit_validation=bdk_validation,
-            biosdevkit_binary_sha256=bdk_sha, geargrafx_revision=geargrafx_revision,
+            biosdevkit_binary_sha256=bdk_sha, biosdevkit_version=bdk_version, geargrafx_revision=geargrafx_revision,
             cases=stage6.get("cases"),
         )
         _write_json(out_dir / "test-evidence-v3.json", v3)
@@ -512,7 +523,7 @@ def main(argv=None):
             "FAIL", "INVALID_INPUT",
             rom_sha256=rom_sha, source_revision=source_revision,
             run_id=run_id, biosdevkit_validation="NOT_RUN",
-            biosdevkit_binary_sha256=bdk_sha, geargrafx_revision=geargrafx_revision,
+            biosdevkit_binary_sha256=bdk_sha, biosdevkit_version=bdk_version, geargrafx_revision=geargrafx_revision,
             cases=stage6.get("cases"),
         )
         _write_json(out_dir / "test-evidence-v3.json", v3)
@@ -537,7 +548,7 @@ def main(argv=None):
                 "FAIL", "INVALID_INPUT",
                 rom_sha256=rom_sha, source_revision=source_revision,
                 run_id=run_id, biosdevkit_validation="FAIL",
-                biosdevkit_binary_sha256=bdk_sha, geargrafx_revision=geargrafx_revision,
+                biosdevkit_binary_sha256=bdk_sha, biosdevkit_version=bdk_version, geargrafx_revision=geargrafx_revision,
                 cases=stage6.get("cases"),
             )
             _write_json(out_dir / "test-evidence-v3.json", v3)
@@ -553,7 +564,7 @@ def main(argv=None):
         result, reason,
         rom_sha256=rom_sha, source_revision=source_revision,
         run_id=run_id, biosdevkit_validation=bdk_validation,
-        biosdevkit_binary_sha256=bdk_sha, geargrafx_revision=geargrafx_revision,
+        biosdevkit_binary_sha256=bdk_sha, biosdevkit_version=bdk_version, geargrafx_revision=geargrafx_revision,
         cases=stage6.get("cases"),
     )
     v3_path = out_dir / "test-evidence-v3.json"
@@ -580,7 +591,7 @@ def main(argv=None):
                 "FAIL", "INVALID_INPUT",
                 rom_sha256=rom_sha, source_revision=source_revision,
                 run_id=run_id, biosdevkit_validation="FAIL",
-                biosdevkit_binary_sha256=bdk_sha, geargrafx_revision=geargrafx_revision,
+                biosdevkit_binary_sha256=bdk_sha, biosdevkit_version=bdk_version, geargrafx_revision=geargrafx_revision,
                 cases=stage6.get("cases"),
             )
             _write_json(v3_path, v3_fail)
