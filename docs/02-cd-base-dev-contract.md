@@ -91,7 +91,7 @@ at `tests/fixtures/cd_base/slot_02.s`, and the model is
 PR #1340 linked the body ahead of the Owner capacity decision this document
 originally required. Measured normal DEV bank0 headroom was 49 B below the
 `$E800` overlay floor after the $02 link (62 B `$47` reserve), and is
-now **5 B** after the Round 64 $1D wrapper link (49 B wrapper), further
+now **14 B** after the Round 64 $1D wrapper link (40 B wrapper; exactly the MA_MUL16S trampoline diagnostic minimum), further
 under the 62 B `$47` body/dispatcher reserve
 (`tests/host/test_1020_mb_slot47_prepared.py` and the capacity-floor family
 report this; LOGO_CALL placement is likewise affected). Closing this needs

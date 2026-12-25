@@ -3,10 +3,10 @@
 Proves, in a single uninterrupted emulator execution (not aggregated
 per-slot runs): JSR $E006 (CD_BASE 2-base, G5 image) returns, then
 JSR $E0DE ($4A experimental preservation body) returns, then JSR $E057
-($1D, still a fail-closed stub) traps. Sentinel writes after each return
-are the same-run witnesses. Control: identical payload on the
-cd_4a="stub" image traps at $4A (x=$4A, second sentinel absent), giving
-the causal before/after pair.
+($1D BM_FILES_DEV_V1, linked since Round 64) returns, then the payload
+halts cleanly. Sentinel writes after each return are the same-run
+witnesses. Control: identical payload on the cd_4a="stub" image traps
+at $4A (x=$4A, second sentinel absent), giving the causal before/after pair.
 
 Labels (honest): G5 experimental hybrid image. $02 here is the G5 2-base
 body, $4A is EXPERIMENTAL preservation-only (genuine ABI UNKNOWN/BLOCKED).
@@ -165,13 +165,25 @@ class Chain02To4aContinuous(unittest.TestCase):
         return bufs
 
     def test_continuous_02_then_4a_then_1d_trap(self):
+        # Round 64: $1D is linked (BM_FILES_DEV_V1) in the underlying DEV
+        # ROM, so the G5 exp image now returns from $1D too (bufferX/Y are
+        # whatever the $02/$4A chain left; the body returns success or a
+        # DEV error code but always returns). Payload then halts cleanly.
         rec, res_base = self._run("exp", self.rom, self.labels)
-        bufs = self._trap_buffers(rec, self.labels, 0x1D)
+        bufs = {}
+        self.assertEqual(sorted(r["cycle"] for r in rec["RUN"]), ["cold", "warm"])
+        for r in rec["RUN"]:
+            self.assertIs(r.get("halt_confirmed"), True)
+            self.assertEqual(r.get("reason"), "cd_halt_ok")
+            self.assertIs(r.get("apicall_truncated"), False)
+            self.assertIs(r.get("ret_truncated"), False)
+            bufs[r["cycle"]] = bytes.fromhex(r["buffer_hex"])
+        self.assertEqual(bufs["cold"][:2048], bufs["warm"][:2048])
         for cycle in ("cold", "warm"):
             buf = bufs[cycle]
             self.assertEqual(buf[res_base + 0], 0xA1, f"$02 did not return ({cycle})")
             self.assertEqual(buf[res_base + 1], 0xA2, f"$4A did not return after $02 ({cycle})")
-            self.assertEqual(buf[res_base + 2], 0x00, f"$1D unexpectedly returned ({cycle})")
+            self.assertEqual(buf[res_base + 2], 0xA3, f"$1D did not return ({cycle})")
 
     def test_stub_control_traps_at_4a(self):
         rec, res_base = self._run("stub", self.rom_stub, self.labels_stub)
